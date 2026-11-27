@@ -1,0 +1,48 @@
+[
+  {
+    "id": "vampiric_banner",
+    "name": "Vampiric Banner",
+    "hook": "onHit",
+    "icon": "🩸",
+    "color": "#ef4444",
+    "description": "On Hit: Restores 25% of physical attack damage dealt back to this stack's Pool HP, dynamically reviving units up to initial stack size.",
+    "params": {
+      "lifestealRatio": 0.25
+    }
+  },
+  {
+    "id": "cinderblade",
+    "name": "Cinderblade",
+    "hook": "onHit",
+    "icon": "🔥",
+    "color": "#f97316",
+    "description": "On Hit: Ignites the target stack for 2% of its Max Pool HP per tick over 4 ticks (0.5% Max Pool HP per tick).",
+    "params": {
+      "totalMaxHpPct": 0.02,
+      "durationTicks": 4
+    }
+  },
+  {
+    "id": "aegis_of_thorns",
+    "name": "Aegis of Thorns",
+    "hook": "onTakeDamage",
+    "icon": "🛡️",
+    "color": "#14b8a6",
+    "description": "On Take Damage: Reflects 20% of incoming pre-mitigation melee damage (range 1) back to the attacker as Thorns damage.",
+    "params": {
+      "reflectRatio": 0.2,
+      "meleeOnly": true
+    }
+  },
+  {
+    "id": "soul_harvester",
+    "name": "Soul Harvester",
+    "hook": "onKill",
+    "icon": "💀",
+    "color": "#a855f7",
+    "description": "On Kill: When this stack eliminates an enemy stack, harvests their essence to revive +2 fallen units (restoring 2 × baseHP Pool HP).",
+    "params": {
+      "reviveCountOnKill": 2
+    }
+  }
+]

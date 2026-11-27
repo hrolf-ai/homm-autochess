@@ -1,0 +1,126 @@
+[
+  {
+    "id": "royal_pikeman",
+    "name": "Royal Halberdier",
+    "archetype": "Tank",
+    "aiBehavior": "GuardBehavior",
+    "defaultStackSize": 12,
+    "stats": {
+      "baseHP": 42,
+      "baseAttack": 3,
+      "attackRange": 1,
+      "initiative": 10,
+      "moveCooldownTicks": 2,
+      "attackCooldownTicks": 2,
+      "maxMana": 100,
+      "aggroWeight": 100
+    },
+    "ability": {
+      "id": "aegis_taunt",
+      "name": "Phalanx Wall",
+      "description": "Raises an impenetrable shield wall, gaining a 25% Max Pool HP barrier for 6 ticks and taunting all adjacent enemies within 1 hex to attack this stack.",
+      "barrierPct": 0.25,
+      "durationTicks": 6,
+      "tauntRadius": 1
+    },
+    "visuals": {
+      "primaryColor": "#3b82f6",
+      "accentColor": "#fbbf24",
+      "shape": "shield_knight",
+      "scale": 0.72,
+      "glbUrl": "/models/Knight.glb"
+    }
+  },
+  {
+    "id": "shadow_stalker",
+    "name": "Shadow Blade",
+    "archetype": "Assassin",
+    "aiBehavior": "DiveBehavior",
+    "defaultStackSize": 6,
+    "stats": {
+      "baseHP": 46,
+      "baseAttack": 7,
+      "attackRange": 1,
+      "initiative": 18,
+      "moveCooldownTicks": 1,
+      "attackCooldownTicks": 2,
+      "maxMana": 100,
+      "aggroWeight": 25
+    },
+    "ability": {
+      "id": "umbral_strike",
+      "name": "Umbral Execution",
+      "description": "Unleashes a lethal shadow strike against the highest-priority target, dealing 220% of current stack attack damage (`stackSize × baseAttack × 2.2`).",
+      "damageMultiplier": 2.2
+    },
+    "visuals": {
+      "primaryColor": "#a855f7",
+      "accentColor": "#f43f5e",
+      "shape": "twin_dagger",
+      "scale": 0.7,
+      "glbUrl": "/models/Rogue_Hooded.glb"
+    }
+  },
+  {
+    "id": "elven_longbow",
+    "name": "Sylvan Marksman",
+    "archetype": "Archer",
+    "aiBehavior": "KiteBehavior",
+    "defaultStackSize": 9,
+    "stats": {
+      "baseHP": 34,
+      "baseAttack": 5,
+      "attackRange": 4,
+      "initiative": 15,
+      "moveCooldownTicks": 2,
+      "attackCooldownTicks": 2,
+      "maxMana": 100,
+      "aggroWeight": 30,
+      "kiteCooldownTicks": 2
+    },
+    "ability": {
+      "id": "volley_of_thorns",
+      "name": "Starlight Volley",
+      "description": "Fires an enchanted hail of starlight arrows at the lowest-HP enemy stack in range, dealing 175% of stack attack damage (`stackSize × baseAttack × 1.75`).",
+      "damageMultiplier": 1.75
+    },
+    "visuals": {
+      "primaryColor": "#10b981",
+      "accentColor": "#fde047",
+      "shape": "ranger_bow",
+      "scale": 0.7,
+      "glbUrl": "/models/Rogue.glb"
+    }
+  },
+  {
+    "id": "sun_cleric",
+    "name": "Radiant Prelate",
+    "archetype": "Support",
+    "aiBehavior": "TetherHealBehavior",
+    "defaultStackSize": 5,
+    "stats": {
+      "baseHP": 45,
+      "baseAttack": 3,
+      "attackRange": 3,
+      "initiative": 12,
+      "moveCooldownTicks": 2,
+      "attackCooldownTicks": 2,
+      "maxMana": 100,
+      "aggroWeight": 20,
+      "passiveManaPerTick": 10
+    },
+    "ability": {
+      "id": "mend_stack",
+      "name": "Mend Stack",
+      "description": "Channels radiant grace into the lowest-HP percentage allied stack, restoring `stackSize × 14` Pool HP and reviving fallen units up to initial stack size.",
+      "healPerUnit": 14
+    },
+    "visuals": {
+      "primaryColor": "#f59e0b",
+      "accentColor": "#fef08a",
+      "shape": "cleric_staff",
+      "scale": 0.7,
+      "glbUrl": "/models/Mage.glb"
+    }
+  }
+]

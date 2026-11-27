@@ -1,0 +1,13 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+.cache/
+
+# OS & Editor Artifacts
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+*.tmp
+*.log
+*.zip

@@ -1,0 +1,87 @@
+{
+  "id": "verdant_citadel",
+  "name": "Verdant Citadel Courtyard",
+  "cols": 7,
+  "rows": 8,
+  "hexRadius": 1.0,
+  "hexHeight": 0.28,
+  "playerZoneRows": [0, 1, 2, 3],
+  "enemyZoneRows": [4, 5, 6, 7],
+  "maxArtifactsPerStack": 2,
+  "simTickMs": 250,
+  "manaOnAttack": 10,
+  "manaOnDamage": 5,
+  "initialPlayerPlacements": [
+    {
+      "unitDefId": "royal_pikeman",
+      "stackSize": 12,
+      "col": 2,
+      "row": 2,
+      "artifacts": []
+    },
+    {
+      "unitDefId": "elven_longbow",
+      "stackSize": 9,
+      "col": 4,
+      "row": 0,
+      "artifacts": []
+    }
+  ],
+  "initialPlayerBench": [
+    {
+      "benchInstanceId": "bench_shadow_stalker_1",
+      "unitDefId": "shadow_stalker",
+      "stackSize": 6
+    },
+    {
+      "benchInstanceId": "bench_sun_cleric_1",
+      "unitDefId": "sun_cleric",
+      "stackSize": 5
+    },
+    {
+      "benchInstanceId": "bench_royal_pikeman_2",
+      "unitDefId": "royal_pikeman",
+      "stackSize": 12
+    },
+    {
+      "benchInstanceId": "bench_elven_longbow_2",
+      "unitDefId": "elven_longbow",
+      "stackSize": 9
+    }
+  ],
+  "initialArtifactBench": [
+    "vampiric_banner",
+    "cinderblade",
+    "aegis_of_thorns"
+  ],
+  "initialEnemyPlacements": [
+    {
+      "unitDefId": "royal_pikeman",
+      "stackSize": 11,
+      "col": 3,
+      "row": 5,
+      "artifacts": []
+    },
+    {
+      "unitDefId": "shadow_stalker",
+      "stackSize": 5,
+      "col": 1,
+      "row": 6,
+      "artifacts": []
+    },
+    {
+      "unitDefId": "elven_longbow",
+      "stackSize": 7,
+      "col": 5,
+      "row": 7,
+      "artifacts": []
+    },
+    {
+      "unitDefId": "sun_cleric",
+      "stackSize": 4,
+      "col": 3,
+      "row": 6,
+      "artifacts": []
+    }
+  ]
+}

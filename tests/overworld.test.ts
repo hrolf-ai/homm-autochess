@@ -1,9 +1,30 @@
 import { describe, expect, it } from 'vitest';
+import brokenAllianceRaw from '../src/data/broken_alliance.json';
 import { EventBus } from '../src/core/EventBus';
 import { PRNG } from '../src/core/PRNG';
-import { offsetToAxial } from '../src/math/HexMath';
+import { axialToOffset, offsetToAxial } from '../src/math/HexMath';
 import { HeroState } from '../src/overworld/HeroState';
+import {
+  computeAutoTileIndices,
+  generateProceduralOverworld,
+} from '../src/overworld/MapGenerator';
 import { OverworldManager } from '../src/overworld/OverworldManager';
+import {
+  canStepBetweenTiles,
+  computeMonsterZOC,
+  DIR_E,
+  DIR_N,
+  DIR_NE,
+  DIR_NW,
+  DIR_S,
+  DIR_SE,
+  DIR_SW,
+  DIR_W,
+  DIRECTION_BOTTOM_GATE,
+  getCompassDir,
+  getOppositeDir,
+  isStayFrontPOI,
+} from '../src/overworld/PassabilityEngine';
 import { TownEconomyManager } from '../src/overworld/TownEconomyManager';
 import { CombatManager } from '../src/sim/CombatManager';
 import {
@@ -595,5 +616,441 @@ describe('Soul Harvester onKill Artifact Hook', () => {
     // Soul Harvester heals 2 * baseHP (60 HP), reviving 2 fallen units (7 -> 9)!
     expect(soulHarvestHealed).toBe(60);
     expect(killer.currentStackSize).toBe(9);
+  });
+});
+
+describe('Phase 4: PassabilityEngine, Monster ZOC, Stay-Front, FoW, Broken Alliance & Voronoi RMG', () => {
+  it('enforces fheroes2 directional bottom gates (0x7C) and tall-building diagonal corner guards', () => {
+    expect(DIRECTION_BOTTOM_GATE).toBe(0x7c);
+    expect(getCompassDir(4, 4, 4, 3)).toBe(DIR_N);
+    expect(getCompassDir(4, 4, 5, 3)).toBe(DIR_NE);
+    expect(getCompassDir(4, 4, 3, 3)).toBe(DIR_NW);
+    expect(getOppositeDir(DIR_N)).toBe(DIR_S);
+    expect(getOppositeDir(DIR_NE)).toBe(DIR_SW);
+    expect(getOppositeDir(DIR_E)).toBe(DIR_W);
+    expect(getOppositeDir(DIR_SE)).toBe(DIR_NW);
+    expect(getOppositeDir(DIR_W)).toBe(DIR_E);
+    expect(getOppositeDir(DIR_SW)).toBe(DIR_NE);
+
+    const bus = new EventBus();
+    const overworld = new OverworldManager(bus);
+    const def = createTestOverworldDef();
+    // Place Hero north-east of a Gold Mine at (5, 4) where road overrides footprint at (5, 3),
+    // and test that Hero CANNOT step south/SW/SE down through the northern roof into (5, 4)!
+    def.startingHero.col = 5;
+    def.startingHero.row = 2;
+    def.startingHero.maxMovementPoints = 16;
+    def.pois = [
+      {
+        id: 'mine_gated',
+        name: 'Gated Gold Mine',
+        type: 'mine_gold',
+        col: 5,
+        row: 4,
+        description: 'Gated mine.',
+        icon: '⛏️',
+        dailyGoldIncome: 500,
+      },
+    ];
+    // Make (5, 3) a road so footprint collision doesn't block (5, 3), isolating the directional gate rule!
+    def.tiles = [
+      { col: 5, row: 3, terrain: 'road', moveCost: 1, passable: true },
+    ];
+    overworld.loadOverworld(def);
+
+    const tileMap = new Map(
+      overworld.getSnapshot().tiles.map((t) => [`${t.col},${t.row}`, t])
+    );
+    const buildingFootprint = overworld.getBuildingCollisionSet();
+    const poiMap = new Map([[`5,4`, overworld.getPOIById('mine_gated')!]]);
+    const stepCtx = {
+      cols: def.cols,
+      rows: def.rows,
+      tiles: tileMap,
+      blockedSet: new Set(buildingFootprint),
+      buildingFootprintSet: buildingFootprint,
+      poiByCoord: poiMap,
+    };
+
+    // Entering (5, 4) from North (5, 3), NE (6, 3), or NW (4, 3) is blocked by DIRECTION_BOTTOM_GATE
+    expect(canStepBetweenTiles(5, 3, 5, 4, stepCtx)).toBe(false);
+    expect(canStepBetweenTiles(6, 3, 5, 4, stepCtx)).toBe(false);
+    expect(canStepBetweenTiles(4, 3, 5, 4, stepCtx)).toBe(false);
+
+    // Entering (5, 4) from South (5, 5), East (6, 4), SE (6, 5), or SW (4, 5) IS allowed!
+    expect(canStepBetweenTiles(5, 5, 5, 4, stepCtx)).toBe(true);
+    expect(canStepBetweenTiles(6, 4, 5, 4, stepCtx)).toBe(true);
+    expect(canStepBetweenTiles(6, 5, 5, 4, stepCtx)).toBe(true);
+    expect(canStepBetweenTiles(4, 5, 5, 4, stepCtx)).toBe(true);
+
+    // Tall-object diagonal wall guard: (4, 4) is in buildingFootprintSet (west cart mound of mine at 5,4),
+    // so stepping NE from (3, 4) to (4, 3) across (4, 4)'s upper side wall is blocked!
+    expect(buildingFootprint.has('4,4')).toBe(true);
+    expect(canStepBetweenTiles(3, 4, 4, 3, stepCtx)).toBe(false);
+
+    // Pathfinding from (5, 2) to (5, 4) must route around the northern roof and enter via E/SE/S
+    const routeAroundRoof = overworld.findOverworldPath(5, 4);
+    expect(routeAroundRoof.path.length).toBeGreaterThanOrEqual(3);
+    const penultimate = axialToOffset(
+      routeAroundRoof.path[routeAroundRoof.path.length - 2]
+    );
+    const approachFromPoi = getCompassDir(5, 4, penultimate.col, penultimate.row);
+    expect(approachFromPoi & DIRECTION_BOTTOM_GATE).not.toBe(0);
+
+    // If E, SE, S, SW, W around (5, 4) are all sealed by mountains, (5, 4) becomes unreachable even though (5, 3) is open road!
+    overworld.paintTileTerrain(6, 4, 'mountain');
+    overworld.paintTileTerrain(6, 5, 'mountain');
+    overworld.paintTileTerrain(5, 5, 'mountain');
+    overworld.paintTileTerrain(4, 5, 'mountain');
+    expect(overworld.findOverworldPath(5, 4).path).toHaveLength(0);
+  });
+
+  it('projects 8-neighbor Monster Zone of Control, routes peaceful paths around ZOC, and halts/triggers combat on ZOC entry', () => {
+    const bus = new EventBus();
+    const overworld = new OverworldManager(bus);
+    const def = createTestOverworldDef();
+    def.cols = 12;
+    def.rows = 10;
+    def.startingHero.col = 2;
+    def.startingHero.row = 4;
+    def.startingHero.maxMovementPoints = 20;
+    def.tiles = [];
+    def.pois = [
+      {
+        id: 'town_haven',
+        name: 'Haven Citadel',
+        type: 'town',
+        col: 1,
+        row: 2,
+        description: 'Town',
+        icon: '🏰',
+      },
+      {
+        id: 'enc_center_guard',
+        name: 'Bridge Pikemen',
+        type: 'enemy_army',
+        col: 5,
+        row: 4,
+        description: 'Projecting 8-neighbor ZOC.',
+        icon: '⚔️',
+        monsterSpriteKey: 'pikeman',
+        enemyDifficulty: 'Normal',
+        enemyStacks: [
+          { unitDefId: 'aegis_vanguard', stackSize: 8, col: 3, row: 5 },
+        ],
+      },
+      {
+        id: 'mine_east_peaceful',
+        name: 'Eastern Gold Mine',
+        type: 'mine_gold',
+        col: 9,
+        row: 4,
+        description: 'Mine on the far side of the monster.',
+        icon: '⛏️',
+        dailyGoldIncome: 500,
+      },
+    ];
+    overworld.loadOverworld(def);
+
+    const snap = overworld.getSnapshot();
+    // Monster at (5, 4) projects ZOC onto itself + all 8 open neighbors = 9 ZOC tiles
+    expect(snap.zocTiles).toHaveLength(9);
+    const zocKeySet = new Set(snap.zocTiles.map((z) => `${z.col},${z.row}`));
+    expect(zocKeySet.has('5,4')).toBe(true);
+    expect(zocKeySet.has('4,4')).toBe(true);
+    expect(zocKeySet.has('6,5')).toBe(true);
+
+    // 1. Peaceful pathfinding from (2, 4) to Eastern Gold Mine at (9, 4) routes AROUND all 9 ZOC tiles!
+    const peacefulRoute = overworld.findOverworldPath(9, 4);
+    expect(peacefulRoute.path.length).toBeGreaterThan(0);
+    for (const stepHex of peacefulRoute.path) {
+      const { col, row } = axialToOffset(stepHex);
+      expect(zocKeySet.has(`${col},${row}`)).toBe(false);
+    }
+
+    // 2. Stepping onto a ZOC tile (or targeting the monster directly) halts Hero on the ZOC tile and triggers combat!
+    const ambushMove = overworld.moveHeroTo(4, 3); // (4, 3) is NW ZOC neighbor of (5, 4)
+    expect(ambushMove.moved).toBe(true);
+    expect(overworld.hero.col).toBe(4);
+    expect(overworld.hero.row).toBe(3);
+    expect(ambushMove.triggeredEncounter?.id).toBe('enc_center_guard');
+    expect(overworld.activeEncounterId).toBe('enc_center_guard');
+
+    // Defeating the monster clears all ZOC tiles so (5, 4) is now open for direct passage
+    overworld.resolveActiveEncounter('player', []);
+    expect(overworld.getSnapshot().zocTiles).toHaveLength(0);
+
+    const directRouteAfterVictory = overworld.findOverworldPath(6, 4);
+    expect(directRouteAfterVictory.path.length).toBeGreaterThan(0);
+  });
+
+  it('collects Stay-Front Treasure Chests & Campfires from adjacent tiles without stepping onto the pickup tile', () => {
+    const bus = new EventBus();
+    const overworld = new OverworldManager(bus);
+    const def = createTestOverworldDef();
+    def.startingHero.col = 1;
+    def.startingHero.row = 2;
+    def.startingHero.maxMovementPoints = 14;
+    def.startingHero.startingGold = 1000;
+    def.tiles = [];
+    def.pois = [
+      {
+        id: 'chest_supply',
+        name: 'Royal Treasure Chest',
+        type: 'treasure_chest',
+        col: 4,
+        row: 2,
+        description: 'Stay-Front chest.',
+        icon: '📦',
+        chestGoldReward: 600,
+        chestXpReward: 50,
+      },
+      {
+        id: 'campfire_warm',
+        name: 'Traveler Campfire',
+        type: 'treasure_chest',
+        col: 4,
+        row: 3,
+        description: 'Adjacent Stay-Front campfire.',
+        icon: '🔥',
+        spriteVariant: 'campfire',
+        isStayFront: true,
+        chestGoldReward: 400,
+        chestXpReward: 40,
+      },
+    ];
+    overworld.loadOverworld(def);
+
+    expect(isStayFrontPOI(overworld.getPOIById('chest_supply')!)).toBe(true);
+
+    // Path preview ends at (4, 2) for the green 'X' marker
+    const preview = overworld.findOverworldPath(4, 2);
+    expect(preview.path).toHaveLength(3);
+    expect(axialToOffset(preview.path[preview.path.length - 1])).toEqual({
+      col: 4,
+      row: 2,
+    });
+
+    // Moving to (4, 2) halts Hero on adjacent tile (3, 2) and collects the chest!
+    const collectChest = overworld.moveHeroTo(4, 2);
+    expect(collectChest.moved).toBe(true);
+    expect(overworld.hero.col).toBe(3);
+    expect(overworld.hero.row).toBe(2);
+    expect(collectChest.visitedPOI?.id).toBe('chest_supply');
+    expect(overworld.hero.gold).toBe(1600);
+    expect(overworld.hero.xp).toBe(50);
+    expect(overworld.getPOIById('chest_supply')?.defeated).toBe(true);
+    expect(overworld.getPOIById('chest_supply')?.visited).toBe(true);
+
+    // Hero at (3, 2) is now diagonally adjacent to campfire_warm at (4, 3):
+    // Collecting an already-adjacent Stay-Front pickup keeps Hero at (3, 2) and awards Gold + XP!
+    const collectAdjacentCampfire = overworld.moveHeroTo(4, 3);
+    expect(collectAdjacentCampfire.moved).toBe(true);
+    expect(collectAdjacentCampfire.pathTaken).toHaveLength(0);
+    expect(overworld.hero.col).toBe(3);
+    expect(overworld.hero.row).toBe(2);
+    expect(collectAdjacentCampfire.visitedPOI?.id).toBe('campfire_warm');
+    expect(overworld.hero.gold).toBe(2000);
+    expect(overworld.hero.xp).toBe(90);
+  });
+
+  it('tracks Fog of War scouting radius, Redwood Observatory 14-tile wide reveal, and toggleFogOfWar()', () => {
+    const bus = new EventBus();
+    const overworld = new OverworldManager(bus);
+    const def = createTestOverworldDef();
+    def.cols = 28;
+    def.rows = 28;
+    def.startingHero.col = 3;
+    def.startingHero.row = 3;
+    def.startingHero.maxMovementPoints = 20;
+    def.tiles = [];
+    def.pois = [
+      {
+        id: 'town_haven',
+        name: 'Haven Citadel',
+        type: 'town',
+        col: 2,
+        row: 2,
+        description: 'Town',
+        icon: '🏰',
+      },
+      {
+        id: 'obs_tower',
+        name: 'Redwood Observatory',
+        type: 'shrine_artifact',
+        col: 8,
+        row: 5,
+        description: 'Wide scout reveal.',
+        icon: '🔭',
+        spriteVariant: 'observatory',
+        scoutRadius: 14,
+        artifactId: 'vampiric_banner',
+      },
+    ];
+    overworld.loadOverworld(def);
+
+    expect(overworld.isFogOfWarEnabled()).toBe(false);
+    expect(overworld.toggleFogOfWar()).toBe(true);
+    expect(overworld.isFogOfWarEnabled()).toBe(true);
+    expect(overworld.getSnapshot().fogOfWarEnabled).toBe(true);
+
+    // Tiles near Hero/Town are explored; far tile (20, 5) is unexplored
+    expect(overworld.isTileExplored(3, 3)).toBe(true);
+    expect(overworld.isTileExplored(20, 5)).toBe(false);
+
+    // Visit Redwood Observatory at (8, 5) -> reveals 14-tile radius (reaching (20, 5) at distance 12 <= 14!)
+    const visitObs = overworld.moveHeroTo(8, 5);
+    expect(visitObs.moved).toBe(true);
+    expect(visitObs.visitedPOI?.id).toBe('obs_tower');
+    expect(overworld.isTileExplored(20, 5)).toBe(true);
+    expect(overworld.isTileExplored(27, 27)).toBe(false);
+
+    expect(overworld.toggleFogOfWar(false)).toBe(false);
+  });
+
+  it('loads official 72x72 Broken Alliance MP2 map with Haven Citadel at (28, 25), Hero at (28, 27), and fast A* pathfinding', () => {
+    const bus = new EventBus();
+    const overworld = new OverworldManager(bus);
+    const brokenAllianceDef = brokenAllianceRaw as unknown as OverworldDefinition;
+
+    overworld.loadOverworld(brokenAllianceDef);
+    const snap = overworld.getSnapshot();
+
+    expect(snap.cols).toBe(72);
+    expect(snap.rows).toBe(72);
+    expect(snap.staticMapUrl).toBe('/assets/homm2/maps/broken_alliance_static.png');
+    expect(overworld.hero.col).toBe(28);
+    expect(overworld.hero.row).toBe(27);
+
+    const havenTown = overworld.getPOIById('town_haven');
+    expect(havenTown).toBeDefined();
+    expect(havenTown?.col).toBe(28);
+    expect(havenTown?.row).toBe(25);
+
+    // Path from Hero (28, 27) into Haven Citadel southern gate (28, 25)
+    const pathToCastle = overworld.findOverworldPath(28, 25);
+    expect(pathToCastle.path).toHaveLength(2);
+
+    // Performance check: long-range A* across 72x72 grid executes well under 50ms
+    const t0 = performance.now();
+    const crossMapPath = overworld.findOverworldPath(33, 28);
+    const elapsedMs = performance.now() - t0;
+    expect(crossMapPath.path.length).toBeGreaterThan(0);
+    expect(elapsedMs).toBeLessThan(50);
+
+    // Collect adjacent Stay-Front Resource Cache at (28, 28) right south of starting Hero
+    const goldBefore = overworld.hero.gold;
+    const pickupRes = overworld.moveHeroTo(28, 28);
+    expect(pickupRes.moved).toBe(true);
+    expect(overworld.hero.col).toBe(28);
+    expect(overworld.hero.row).toBe(27);
+    expect(overworld.hero.gold).toBeGreaterThan(goldBefore);
+  });
+
+  it('generates 24x24 & 36x36 Voronoi Regional maps with Chokepoint ZOC, Auto-Tile Indices, and supports Editor Brush + Undo/Redo', () => {
+    const bus = new EventBus();
+    const overworld = new OverworldManager(bus);
+    overworld.loadOverworld(createTestOverworldDef());
+
+    for (const [cols, rows] of [
+      [24, 24],
+      [36, 36],
+    ] as const) {
+      const gen = generateProceduralOverworld({
+        seed: 4242,
+        cols,
+        rows,
+        template: 'valley',
+        monsterStrength: 'strong',
+        resourceDensity: 'abundant',
+      });
+      overworld.loadOverworld(gen);
+
+      expect(gen.cols).toBe(cols);
+      expect(gen.rows).toBe(rows);
+      expect(gen.pois.length).toBeGreaterThanOrEqual(16);
+
+      // Verify auto-tile GROUND32.TIL & ROAD.ICN indices are populated
+      const sampleRoad = gen.tiles.find((t) => t.terrain === 'road')!;
+      expect(sampleRoad.tilIndex).toBeDefined();
+      expect(sampleRoad.roadIndex).toBeDefined();
+
+      // Verify Windmill, Observatory, and Chokepoint Monster sprite keys exist
+      expect(gen.pois.some((p) => p.spriteVariant === 'windmill')).toBe(true);
+      expect(gen.pois.some((p) => p.spriteVariant === 'observatory')).toBe(true);
+      expect(
+        gen.pois.some(
+          (p) => p.type === 'enemy_army' && p.monsterSpriteKey !== undefined
+        )
+      ).toBe(true);
+
+      // Starting Haven Gold Mine, Crystal Mine, and Dwelling must be peacefully reachable without hitting Monster ZOC!
+      const startingGoldMine = gen.pois.find((p) => p.id === 'mine_gold_west')!;
+      const startingCrystalMine = gen.pois.find(
+        (p) => p.id === 'mine_crystal_haven'
+      )!;
+      const startingDwelling = gen.pois.find(
+        (p) => p.id === 'dwelling_outpost_pike'
+      )!;
+
+      expect(
+        overworld.findOverworldPath(startingGoldMine.col, startingGoldMine.row)
+          .path.length
+      ).toBeGreaterThan(0);
+      expect(
+        overworld.findOverworldPath(
+          startingCrystalMine.col,
+          startingCrystalMine.row
+        ).path.length
+      ).toBeGreaterThan(0);
+      expect(
+        overworld.findOverworldPath(startingDwelling.col, startingDwelling.row)
+          .path.length
+      ).toBeGreaterThan(0);
+    }
+
+    // Test Map Editor Multi-Tile Brush, Footprint Lookup, Custom POI Inspector & Undo/Redo
+    overworld.loadOverworld(createTestOverworldDef());
+    expect(overworld.canUndoEditor()).toBe(false);
+
+    // 3x3 snow brush centered at (5, 5) paints 9 snow tiles with snow GROUND32.TIL indices (130..135)
+    overworld.paintTerrainBrush(5, 5, 'snow', 3);
+    expect(overworld.canUndoEditor()).toBe(true);
+    expect(overworld.getTileAt(4, 4)?.terrain).toBe('snow');
+    expect(overworld.getTileAt(6, 6)?.terrain).toBe('snow');
+    const centerSnow = overworld.getTileAt(5, 5)!;
+    expect(centerSnow.tilIndex).toBeGreaterThanOrEqual(130);
+    expect(centerSnow.tilIndex).toBeLessThanOrEqual(135);
+
+    // getPOIAtFootprint resolves Haven Citadel (1, 1) when querying its upper roof tile (1, 0)
+    expect(overworld.getPOIAtFootprint(1, 0)?.id).toBe('poi_haven_citadel');
+
+    // updatePOI mutates POI reward/name and pushes undo snapshot
+    expect(
+      overworld.updatePOI('poi_gold_mine', {
+        name: 'Imperial Auric Vault',
+        dailyGoldIncome: 1000,
+      })
+    ).toBe(true);
+    expect(overworld.getPOIById('poi_gold_mine')?.dailyGoldIncome).toBe(1000);
+
+    // Undo updatePOI -> dailyGoldIncome reverts to 250
+    expect(overworld.undoEditorAction()).toBe(true);
+    expect(overworld.getPOIById('poi_gold_mine')?.dailyGoldIncome).toBe(250);
+    expect(overworld.canRedoEditor()).toBe(true);
+
+    // Undo paintTerrainBrush -> (5, 5) reverts to grass
+    expect(overworld.undoEditorAction()).toBe(true);
+    expect(overworld.getTileAt(5, 5)?.terrain).toBe('grass');
+
+    // Redo paintTerrainBrush -> (5, 5) becomes snow again, and computeAutoTileIndices stays deterministic
+    expect(overworld.redoEditorAction()).toBe(true);
+    expect(overworld.getTileAt(5, 5)?.terrain).toBe('snow');
+    const autoTiled = computeAutoTileIndices(
+      10,
+      8,
+      overworld.getSnapshot().tiles
+    );
+    expect(autoTiled).toHaveLength(80);
   });
 });

@@ -373,7 +373,39 @@ export type OverworldTerrainType =
   | 'water'
   | 'mountain'
   | 'citadel'
-  | 'corrupted';
+  | 'corrupted'
+  | 'dirt'
+  | 'snow'
+  | 'swamp'
+  | 'desert'
+  | 'beach';
+
+export type OverworldScenarioId =
+  | 'valley_campaign'
+  | 'broken_alliance'
+  | 'random_map';
+
+export interface MonsterZOCTile {
+  col: number;
+  row: number;
+  monsterPoiId: string;
+}
+
+export interface CameraViewportNormalized {
+  centerX: number;
+  centerY: number;
+  width: number;
+  height: number;
+}
+
+export interface EditorGhostPreview {
+  col: number;
+  row: number;
+  brushSize?: 1 | 2 | 3;
+  footprintOffsets?: Array<{ dCol: number; dRow: number }>;
+  valid: boolean;
+  isStayFront?: boolean;
+}
 
 export type OverworldPOIType =
   | 'town'
@@ -439,6 +471,11 @@ export interface OverworldTileConfig {
   terrain: OverworldTerrainType;
   moveCost: number;
   passable: boolean;
+  tilIndex?: number;
+  flipX?: boolean;
+  flipY?: boolean;
+  roadIndex?: number;
+  passabilityMask?: number;
 }
 
 export interface OverworldPOIConfig {
@@ -449,6 +486,30 @@ export interface OverworldPOIConfig {
   row: number;
   description: string;
   icon: string;
+  spriteVariant?:
+    | 'windmill'
+    | 'campfire'
+    | 'observatory'
+    | 'pile_gold'
+    | 'pile_crystal'
+    | 'pile_wood'
+    | 'pile_ore'
+    | 'pile_gems'
+    | 'relic_aegis'
+    | 'relic_cinderblade'
+    | 'relic_vampiric'
+    | 'relic_soul_harvester';
+  monsterSpriteKey?:
+    | 'pikeman'
+    | 'archer'
+    | 'raider'
+    | 'cavalry'
+    | 'mage'
+    | 'lich'
+    | 'umbral'
+    | 'dreadlord';
+  isStayFront?: boolean;
+  scoutRadius?: number;
   // Optional type-specific fields
   dwellingUnitDefId?: string;
   dwellingFreeRecruits?: number;
@@ -480,6 +541,8 @@ export interface OverworldDefinition {
   cols: number;
   rows: number;
   hexRadius: number;
+  staticMapUrl?: string;
+  fogOfWarEnabled?: boolean;
   startingHero: {
     id: string;
     name: string;
@@ -520,5 +583,10 @@ export interface OverworldSnapshot {
   tiles: OverworldTileConfig[];
   pois: OverworldPOISnapshot[];
   activeEncounterId: string | null;
+  staticMapUrl?: string;
+  fogOfWarEnabled: boolean;
+  exploredTiles: string[];
+  zocTiles: MonsterZOCTile[];
+  blockedFootprintTiles: string[];
 }
 

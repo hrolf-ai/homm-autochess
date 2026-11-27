@@ -13,6 +13,10 @@
   --hp-enemy: #ef4444;
   --barrier-cyan: #38bdf8;
   --mana-blue: #60a5fa;
+  --gold-bevel: #d4af37;
+  --gold-highlight: #fde047;
+  --gold-shadow: #6b4f1d;
+  --font-serif: Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
   --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
 }
@@ -1224,7 +1228,64 @@ body,
 }
 
 /* =========================================================
-   PHASE 2: OVERWORLD HUD LAYER (#overworld-hud-root)
+   CLASSIC HOMM2 CARVED STONE & BEVELED GOLD SURFACES
+   ========================================================= */
+.homm2-stone-panel {
+  background-color: #18120c;
+  background-image: linear-gradient(
+      180deg,
+      rgba(22, 17, 12, 0.84) 0%,
+      rgba(14, 11, 8, 0.9) 100%
+    ),
+    url('/assets/homm2/ui/stone_bg.png');
+  background-repeat: repeat;
+  background-size: 192px auto;
+  border: 2px solid var(--gold-bevel);
+  box-shadow: inset 0 1px 0 rgba(253, 224, 71, 0.42),
+    inset 0 -2px 0 rgba(107, 79, 29, 0.82),
+    0 10px 28px rgba(0, 0, 0, 0.78);
+}
+
+.homm2-carved-card {
+  background-color: #1c1610;
+  background-image: linear-gradient(
+      180deg,
+      rgba(26, 21, 15, 0.86),
+      rgba(15, 12, 9, 0.92)
+    ),
+    url('/assets/homm2/ui/stone_bg.png');
+  background-size: 160px auto;
+  border: 1.5px solid #9a7629;
+  box-shadow: inset 0 1px 0 rgba(253, 224, 71, 0.24),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.75);
+}
+
+.homm2-gold-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1.5px solid var(--gold-highlight);
+  background: linear-gradient(180deg, #9a6b16 0%, #6b480d 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 251, 235, 0.45),
+    0 2px 6px rgba(0, 0, 0, 0.65);
+  color: #fffbeb;
+  font-family: var(--font-serif);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: filter 0.14s ease, transform 0.12s ease;
+}
+
+.homm2-gold-btn:hover:not(:disabled) {
+  filter: brightness(1.14);
+  transform: translateY(-1px);
+}
+
+/* =========================================================
+   PHASE 4: OVERWORLD HUD LAYER (#overworld-hud-root)
    ========================================================= */
 .overworld-hud-root {
   position: absolute;
@@ -1236,42 +1297,50 @@ body,
 
 .overworld-top-bar {
   position: absolute;
-  top: 10px;
-  left: 12px;
-  right: 12px;
+  top: 8px;
+  left: 10px;
+  right: 10px;
+  min-height: 46px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 8px 14px;
-  background: var(--bg-obsidian);
-  border: 1px solid var(--border-gold);
-  border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(8px);
+  gap: 8px;
+  padding: 5px 11px;
+  border-radius: 9px;
   pointer-events: auto;
   flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
   z-index: 48;
+}
+
+.overworld-top-bar::-webkit-scrollbar {
+  display: none;
 }
 
 .ow-brand-and-resources {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
-.ow-hero-banner {
+.ow-kingdom-brand {
   display: flex;
   align-items: center;
   gap: 7px;
   padding-right: 9px;
-  border-right: 1px solid var(--border-subtle);
+  border-right: 1px solid rgba(212, 175, 55, 0.38);
+  flex-shrink: 0;
 }
 
-.ow-hero-crest {
-  font-size: 22px;
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6));
+.ow-crest-img {
+  width: 26px;
+  height: 28px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.75));
 }
 
 .ow-hero-titles {
@@ -1280,22 +1349,28 @@ body,
 }
 
 .ow-hero-name {
+  font-family: var(--font-serif);
   font-size: 13px;
-  font-weight: 800;
-  color: var(--border-gold-bright);
-  letter-spacing: 0.03em;
+  font-weight: 700;
+  color: var(--gold-highlight);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
 }
 
 .ow-hero-subtitle {
-  font-size: 10px;
-  color: var(--text-muted);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  color: #cbd5e1;
+  white-space: nowrap;
 }
 
 .ow-resource-strip {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 .ow-res-chip {
@@ -1303,28 +1378,26 @@ body,
   align-items: center;
   gap: 4px;
   padding: 3px 7px;
-  border-radius: 7px;
-  background: rgba(15, 23, 42, 0.9);
-  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: rgba(10, 12, 18, 0.88);
+  border: 1px solid rgba(212, 175, 55, 0.42);
   font-size: 11px;
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .ow-res-chip.chip-gold {
-  border-color: rgba(251, 191, 36, 0.45);
+  border-color: rgba(253, 224, 71, 0.58);
 }
 
 .ow-res-chip.chip-crystals {
-  border-color: rgba(56, 189, 248, 0.45);
-}
-
-.ow-res-chip.chip-mp {
-  border-color: rgba(74, 222, 128, 0.45);
+  border-color: rgba(56, 189, 248, 0.52);
 }
 
 .ow-res-chip.chip-calendar {
-  border-color: rgba(168, 85, 247, 0.45);
+  border-color: rgba(212, 175, 55, 0.5);
+  color: #fde047;
 }
 
 .res-value {
@@ -1333,22 +1406,46 @@ body,
 }
 
 .res-delta {
-  font-size: 10.5px;
+  font-size: 10px;
   color: #4ade80;
 }
 
-.ow-mp-mini-track {
-  width: 42px;
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(30, 41, 59, 0.95);
-  overflow: hidden;
+/* Scenario Selector Pills */
+.ow-scenario-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border-radius: 7px;
+  background: rgba(8, 10, 16, 0.82);
+  border: 1px solid rgba(212, 175, 55, 0.42);
+  flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
-.ow-mp-mini-fill {
-  height: 100%;
-  background: linear-gradient(90deg, #16a34a, #4ade80);
-  transition: width 0.2s ease;
+.ow-scenario-pill {
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.ow-scenario-pill:hover {
+  color: #fffbeb;
+  border-color: rgba(253, 224, 71, 0.45);
+}
+
+.ow-scenario-pill.is-active {
+  background: linear-gradient(180deg, #a16207 0%, #713f12 100%);
+  border-color: var(--gold-highlight);
+  color: #fffbeb;
+  box-shadow: inset 0 1px 0 rgba(255, 251, 235, 0.35);
 }
 
 .ow-actions-bar {
@@ -1356,6 +1453,7 @@ body,
   align-items: center;
   gap: 5px;
   flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 .ow-action-btn {
@@ -1365,99 +1463,484 @@ body,
 }
 
 /* =========================================================
-   OVERWORLD LEFT CHRONICLE & POI DIRECTORY CARD
+   RIGHT-HAND HOMM2 COMMAND COLUMN (~236px) & MINIMAP RADAR
    ========================================================= */
-.overworld-chronicle-card {
+.overworld-right-column {
   position: absolute;
-  top: 74px;
-  left: 12px;
-  width: 300px;
-  max-height: calc(100vh - 250px);
-  padding: 11px 13px;
-  background: var(--bg-obsidian);
-  border: 1px solid var(--border-gold);
+  top: 62px;
+  right: 10px;
+  bottom: 10px;
+  width: 236px;
+  padding: 9px 10px;
   border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(8px);
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 8px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  z-index: 44;
+}
+
+.ow-minimap-frame {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ow-minimap-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+}
+
+.minimap-title {
+  font-family: var(--font-serif);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: var(--gold-highlight);
+}
+
+.minimap-meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: #cbd5e1;
+}
+
+.ow-minimap-bezel {
+  padding: 4px;
+  background: #070a12;
+  border: 2px solid var(--gold-bevel);
+  border-radius: 6px;
+  box-shadow: inset 0 0 8px rgba(0, 0, 0, 0.92),
+    0 3px 10px rgba(0, 0, 0, 0.7);
+  line-height: 0;
+}
+
+.ow-minimap-canvas {
+  width: 196px;
+  height: 196px;
+  display: block;
+  image-rendering: pixelated;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.ow-right-controls-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+}
+
+.ow-cmd-hero-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  background: rgba(10, 12, 18, 0.76);
+  border: 1px solid rgba(212, 175, 55, 0.42);
+}
+
+.ow-cmd-hero-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ow-cmd-hero-portrait {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  image-rendering: pixelated;
+  border-radius: 5px;
+  border: 2px solid var(--gold-highlight);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+  flex-shrink: 0;
+}
+
+.ow-cmd-hero-stats {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ow-cmd-hero-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.ow-cmd-hero-name {
+  font-family: var(--font-serif);
+  font-size: 12.5px;
+  color: #fffbeb;
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ow-icon-gold-btn {
+  width: 24px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid var(--gold-bevel);
+  background: rgba(30, 24, 16, 0.92);
+  color: #fde047;
+  font-size: 11px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ow-icon-gold-btn:hover {
+  border-color: #ffffff;
+  background: rgba(161, 98, 7, 0.65);
+}
+
+.ow-cmd-hero-lvl {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: #cbd5e1;
+}
+
+.ow-xp-bar-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.ow-xp-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #ca8a04, #fde047);
+  transition: width 0.2s ease;
+}
+
+.ow-boot-mp-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ow-boot-mp-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  color: #cbd5e1;
+}
+
+.ow-boot-mp-label strong {
+  font-family: var(--font-mono);
+  color: #86efac;
+}
+
+.ow-boot-mp-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(12, 18, 28, 0.95);
+  border: 1px solid rgba(74, 222, 128, 0.38);
+  overflow: hidden;
+}
+
+.ow-boot-mp-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #15803d, #22c55e, #86efac);
+  transition: width 0.2s ease;
+}
+
+.ow-castle-quick-btn {
+  width: 100%;
+}
+
+.ow-castle-recruit-pill {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #16a34a;
+  border: 1px solid #bbf7d0;
+  color: #ffffff;
+}
+
+/* Rising Sun / Starry Moon Dial */
+.ow-sunmoon-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 6px;
+  border-radius: 7px;
+  background: rgba(10, 12, 18, 0.84);
+  border: 1.5px solid rgba(212, 175, 55, 0.55);
+}
+
+.ow-sunmoon-img {
+  width: 100%;
+  height: 30px;
+  object-fit: cover;
+  image-rendering: pixelated;
+  border-radius: 4px;
+  border: 1px solid #6b4f1d;
+}
+
+.ow-sunmoon-caption {
+  font-family: var(--font-serif);
+  font-size: 11px;
+  font-weight: 700;
+  color: #fde047;
+  letter-spacing: 0.02em;
+}
+
+/* Carved HoMM2 Command Buttons Grid */
+.ow-adv-btn-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.homm2-carved-cmd-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #2d2217 0%, #1a130c 100%);
+  border: 1.5px solid var(--gold-bevel);
+  box-shadow: inset 0 1px 0 rgba(253, 224, 71, 0.32),
+    0 2px 5px rgba(0, 0, 0, 0.7);
+  color: #fef3c7;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease, filter 0.12s ease;
+}
+
+.homm2-carved-cmd-btn:hover:not(:disabled) {
+  border-color: #ffffff;
+  filter: brightness(1.15);
+  transform: translateY(-1px);
+}
+
+.homm2-carved-cmd-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.homm2-carved-cmd-btn.cmd-end-turn {
+  border-color: var(--gold-highlight);
+  background: linear-gradient(180deg, #5c3d10 0%, #362207 100%);
+}
+
+.homm2-carved-cmd-btn.cmd-hostile {
+  border-color: rgba(248, 113, 113, 0.75);
+}
+
+.ow-adv-btn-icon {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  flex-shrink: 0;
+}
+
+.homm2-carved-cmd-btn kbd {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fde047;
+}
+
+/* =========================================================
+   OVERWORLD LEFT CHRONICLE & LIVE TILE/POI INSPECTOR CARD
+   ========================================================= */
+.overworld-chronicle-card {
+  position: absolute;
+  top: 62px;
+  left: 10px;
+  width: 288px;
+  max-height: calc(100vh - 206px);
+  padding: 10px 12px;
+  border-radius: 10px;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  overflow: hidden;
+  z-index: 42;
 }
 
 .ow-chronicle-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 5px;
+  border-bottom: 1px solid rgba(212, 175, 55, 0.35);
 }
 
 .ow-chronicle-tag {
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 800;
   letter-spacing: 0.08em;
-  color: #38bdf8;
+  color: #fde047;
 }
 
 .ow-chronicle-title {
-  font-size: 14px;
-  font-weight: 800;
-  color: var(--border-gold-bright);
+  font-family: var(--font-serif);
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #fffbeb;
 }
 
 .ow-chronicle-progress {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: rgba(15, 23, 42, 0.9);
-  border: 1px solid var(--border-subtle);
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(10, 12, 18, 0.88);
+  border: 1px solid rgba(212, 175, 55, 0.4);
   color: #fde047;
 }
 
 .ow-chronicle-log-box {
-  padding: 7px 9px;
-  border-radius: 7px;
-  background: rgba(15, 23, 42, 0.85);
-  border: 1px solid rgba(251, 191, 36, 0.35);
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(10, 12, 18, 0.8);
+  border: 1px solid rgba(212, 175, 55, 0.35);
 }
 
 .chronicle-log-label {
+  font-family: var(--font-serif);
   font-size: 10px;
-  font-weight: 800;
-  color: var(--border-gold-bright);
+  font-weight: 700;
+  color: var(--gold-highlight);
   margin-bottom: 2px;
 }
 
 .chronicle-log-text {
-  font-size: 11px;
+  font-size: 10.5px;
   color: #e2e8f0;
-  line-height: 1.38;
+  line-height: 1.35;
+}
+
+/* Tile & POI ZOC / Stay-Front Inspector */
+.ow-tile-inspector-box {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(14, 20, 32, 0.86);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ow-tile-insp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ow-tile-insp-name {
+  font-size: 11px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.ow-tile-insp-name small {
+  font-family: var(--font-mono);
+  color: #94a3b8;
+}
+
+.ow-tile-insp-cost {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: #fde047;
+}
+
+.ow-tile-insp-sub {
+  font-size: 10px;
+  color: #cbd5e1;
+  line-height: 1.3;
+}
+
+.ow-tile-insp-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.ow-zoc-badge {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(185, 28, 28, 0.38);
+  border: 1px solid #f87171;
+  color: #fecaca;
+}
+
+.ow-stayfront-badge {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(21, 128, 61, 0.38);
+  border: 1px solid #4ade80;
+  color: #dcfce7;
+}
+
+.ow-wall-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(180, 83, 9, 0.35);
+  border: 1px solid #fbbf24;
+  color: #fef08a;
 }
 
 .ow-poi-directory {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   min-height: 0;
   flex: 1;
 }
 
 .poi-directory-title {
+  font-family: var(--font-serif);
   font-size: 10.5px;
-  font-weight: 800;
-  color: #93c5fd;
+  font-weight: 700;
+  color: #fde047;
 }
 
 .poi-directory-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   overflow-y: auto;
-  max-height: 250px;
+  max-height: 210px;
   padding-right: 2px;
 }
 
@@ -1467,34 +1950,34 @@ body,
   justify-content: space-between;
   gap: 6px;
   width: 100%;
-  padding: 5px 8px;
-  border-radius: 6px;
-  background: rgba(24, 34, 56, 0.85);
-  border: 1px solid var(--border-subtle);
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: rgba(16, 20, 30, 0.85);
+  border: 1px solid rgba(212, 175, 55, 0.28);
   color: var(--text-light);
-  font-size: 11px;
+  font-size: 10.5px;
   cursor: pointer;
   text-align: left;
   transition: border-color 0.14s ease, transform 0.12s ease;
 }
 
 .ow-poi-quick-item:hover {
-  border-color: var(--border-gold-bright);
+  border-color: var(--gold-highlight);
   transform: translateX(2px);
 }
 
 .ow-poi-quick-item.is-hostile {
-  border-color: rgba(239, 68, 68, 0.55);
+  border-color: rgba(239, 68, 68, 0.58);
 }
 
 .ow-poi-quick-item.is-completed {
-  opacity: 0.62;
+  opacity: 0.58;
 }
 
 .poi-quick-left {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
 }
 
@@ -1507,38 +1990,36 @@ body,
 
 .poi-quick-status {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 9.5px;
   color: #fde047;
   flex-shrink: 0;
 }
 
 /* =========================================================
-   OVERWORLD BOTTOM HERO ARMY & RELIC DOCK
+   OVERWORLD BOTTOM HERO GARRISON & RELIC DOCK
+   (Anchored left: 10px, right: 256px so it NEVER overlaps Right Column!)
    ========================================================= */
 .overworld-bottom-dock {
   position: absolute;
   bottom: 10px;
-  left: 12px;
-  right: 12px;
-  background: var(--bg-obsidian);
-  border: 1px solid var(--border-gold);
-  border-radius: 11px;
-  padding: 8px 13px;
-  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(8px);
+  left: 10px;
+  right: 256px;
+  border-radius: 10px;
+  padding: 7px 11px;
   pointer-events: auto;
+  z-index: 43;
 }
 
 .ow-dock-columns {
   display: grid;
-  grid-template-columns: 1.45fr 1fr;
-  gap: 14px;
+  grid-template-columns: 1.6fr 1fr;
+  gap: 11px;
 }
 
 .ow-dock-section {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -1550,34 +2031,34 @@ body,
 }
 
 .ow-dock-title {
+  font-family: var(--font-serif);
   font-size: 12px;
-  font-weight: 800;
-  color: var(--border-gold-bright);
+  font-weight: 700;
+  color: var(--gold-highlight);
 }
 
 .ow-dock-sub {
-  font-size: 10px;
-  color: var(--text-muted);
+  font-size: 9.5px;
+  color: #cbd5e1;
+  white-space: nowrap;
 }
 
 .ow-army-cards-list,
 .ow-relics-list {
   display: flex;
-  gap: 8px;
+  gap: 7px;
   overflow-x: auto;
   padding-bottom: 2px;
 }
 
 .ow-army-stack-card {
-  min-width: 155px;
+  min-width: 142px;
   flex: 1;
-  background: var(--bg-card);
-  border: 1.5px solid rgba(59, 130, 246, 0.45);
-  border-radius: 8px;
-  padding: 6px 9px;
+  border-radius: 7px;
+  padding: 5px 8px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .ow-stack-card-top {
@@ -1587,68 +2068,71 @@ body,
 }
 
 .ow-stack-arch-badge {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
-  color: #93c5fd;
+  color: #fde047;
 }
 
 .ow-stack-count-pill {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
-  padding: 1px 7px;
+  padding: 1px 6px;
   border-radius: 999px;
   background: linear-gradient(180deg, #fde047, #f59e0b);
   color: #0f172a;
 }
 
 .ow-stack-unit-name {
-  font-size: 12px;
-  font-weight: 800;
-  color: #f8fafc;
+  font-family: var(--font-serif);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #fffbeb;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ow-stack-math-row {
   display: flex;
   justify-content: space-between;
   gap: 6px;
-  font-size: 10px;
+  font-size: 9.5px;
   font-family: var(--font-mono);
-  color: #cbd5e1;
+  color: #e2e8f0;
 }
 
 .ow-stack-artifacts-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 2px;
+  gap: 3px;
+  margin-top: 1px;
 }
 
 .ow-stack-art-chip {
-  font-size: 9.5px;
+  font-size: 9px;
   padding: 1px 5px;
   border-radius: 4px;
-  background: rgba(15, 23, 42, 0.9);
-  border: 1px solid var(--border-gold);
+  background: rgba(10, 12, 18, 0.9);
+  border: 1px solid var(--gold-bevel);
   color: #fef08a;
 }
 
 .ow-stack-no-art {
-  font-size: 9.5px;
+  font-size: 9px;
   color: var(--text-muted);
 }
 
 .ow-relic-card {
-  min-width: 155px;
+  min-width: 138px;
   flex: 1;
-  background: var(--bg-card);
-  border: 1px solid var(--border-subtle);
-  border-left: 3px solid var(--border-gold-bright);
-  border-radius: 8px;
-  padding: 6px 9px;
+  border-left: 3px solid var(--gold-highlight);
+  border-radius: 7px;
+  padding: 5px 8px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  justify-content: center;
+  gap: 2px;
 }
 
 .ow-relic-top {
@@ -1658,25 +2142,26 @@ body,
 }
 
 .ow-relic-icon {
-  font-size: 16px;
+  font-size: 15px;
 }
 
 .ow-relic-name {
+  font-family: var(--font-serif);
   font-size: 11px;
-  font-weight: 800;
-  color: #f8fafc;
+  font-weight: 700;
+  color: #fffbeb;
 }
 
 .ow-relic-hook {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 9px;
   color: #fbbf24;
 }
 
 .ow-relic-desc {
-  font-size: 9.5px;
+  font-size: 9px;
   color: #cbd5e1;
-  line-height: 1.28;
+  line-height: 1.25;
 }
 
 /* =========================================================
@@ -1696,12 +2181,12 @@ body,
   left: 0;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border-radius: 8px;
-  background: rgba(11, 15, 25, 0.9);
-  border: 1.5px solid rgba(201, 154, 62, 0.75);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.7);
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgba(14, 11, 8, 0.9);
+  border: 1.5px solid var(--gold-bevel);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.78);
   pointer-events: auto;
   cursor: pointer;
   will-change: transform;
@@ -1710,11 +2195,11 @@ body,
 
 .ow-world-poi-badge:hover {
   border-color: #fde047;
-  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.45), 0 6px 16px rgba(0, 0, 0, 0.85);
+  box-shadow: 0 0 0 2px rgba(253, 224, 71, 0.45), 0 6px 16px rgba(0, 0, 0, 0.85);
 }
 
 .ow-world-poi-badge.poi-type-town {
-  border-color: #fbbf24;
+  border-color: #fde047;
   background: rgba(23, 37, 84, 0.92);
 }
 
@@ -1728,7 +2213,7 @@ body,
 }
 
 .ow-poi-badge-icon {
-  font-size: 15px;
+  font-size: 14px;
 }
 
 .ow-poi-badge-text {
@@ -1737,14 +2222,14 @@ body,
 }
 
 .ow-poi-badge-name {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 800;
   color: #f8fafc;
   white-space: nowrap;
 }
 
 .ow-poi-badge-sub {
-  font-size: 9px;
+  font-size: 8.5px;
   font-family: var(--font-mono);
   color: #fde047;
   white-space: nowrap;
@@ -1757,7 +2242,7 @@ body,
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 9px;
+  padding: 3px 8px;
   border-radius: 999px;
   background: linear-gradient(135deg, #1d4ed8, #1e3a8a);
   border: 1.5px solid #fde047;
@@ -1767,51 +2252,49 @@ body,
 }
 
 .ow-hero-badge-icon {
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .ow-hero-badge-name {
+  font-family: var(--font-serif);
   font-size: 10.5px;
-  font-weight: 800;
+  font-weight: 700;
   color: #ffffff;
   white-space: nowrap;
 }
 
 .ow-hero-badge-mp {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 700;
   padding: 1px 5px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.35);
+  background: rgba(0, 0, 0, 0.4);
   color: #86efac;
 }
 
 /* =========================================================
-   HAVEN CITADEL — TOWN RECRUITMENT & DWELLING MODAL
+   HAVEN CITADEL — INTERACTIVE 640×256 HOMM2 CASTLE SCREEN
    ========================================================= */
 .town-modal-overlay {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  background: rgba(4, 7, 15, 0.82);
+  background: rgba(4, 6, 12, 0.86);
   backdrop-filter: blur(7px);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: 14px;
   z-index: 60;
   pointer-events: auto;
 }
 
 .town-modal-dialog {
-  width: min(1080px, 96vw);
-  max-height: 92vh;
-  background: linear-gradient(180deg, #0f172a 0%, #0b0f19 100%);
-  border: 2px solid var(--border-gold-bright);
-  border-radius: 14px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.88);
+  width: min(980px, 96vw);
+  max-height: 95vh;
+  border-radius: 13px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1821,121 +2304,261 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 13px 18px;
-  background: rgba(15, 23, 42, 0.95);
-  border-bottom: 1px solid var(--border-gold);
+  gap: 12px;
+  padding: 10px 16px;
+  background: rgba(10, 12, 18, 0.85);
+  border-bottom: 1.5px solid var(--gold-bevel);
   flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 .town-header-brand {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 10px;
 }
 
-.town-crest-icon {
-  font-size: 28px;
+.town-crest-pixel-img {
+  width: 30px;
+  height: 32px;
+  object-fit: contain;
+  image-rendering: pixelated;
 }
 
 .town-modal-title {
-  font-size: 17px;
-  font-weight: 900;
-  color: var(--border-gold-bright);
-  letter-spacing: 0.03em;
+  font-family: var(--font-serif);
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--gold-highlight);
+  letter-spacing: 0.02em;
 }
 
 .town-modal-subtitle {
-  font-size: 11.5px;
-  color: var(--text-muted);
+  font-size: 11px;
+  color: #cbd5e1;
 }
 
 .town-header-resources {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 7px;
   flex-wrap: wrap;
 }
 
 .town-res-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 11px;
-  border-radius: 7px;
-  background: rgba(24, 34, 56, 0.95);
-  border: 1px solid var(--border-subtle);
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: rgba(14, 18, 28, 0.94);
+  border: 1px solid rgba(212, 175, 55, 0.45);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 11.5px;
 }
 
 .town-res-pill small {
-  font-size: 10px;
+  font-size: 9.5px;
   color: #4ade80;
 }
 
+.town-sunmoon-mini {
+  width: 34px;
+  height: 15px;
+  object-fit: cover;
+  image-rendering: pixelated;
+  border-radius: 3px;
+  border: 1px solid #6b4f1d;
+}
+
+/* Interactive 640x256 Knight Castle Panorama */
+.town-panorama-shell {
+  padding: 9px 16px 4px;
+  display: flex;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.town-panorama-stage {
+  position: relative;
+  width: min(860px, 100%);
+  aspect-ratio: 640 / 256;
+  border-radius: 8px;
+  border: 2px solid var(--gold-highlight);
+  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.7),
+    0 8px 24px rgba(0, 0, 0, 0.8);
+  overflow: hidden;
+  background: #0b1322;
+}
+
+.town-pano-bg,
+.town-pano-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.town-pano-layer.is-built {
+  opacity: 1;
+  transition: filter 0.16s ease, opacity 0.16s ease;
+}
+
+.town-pano-layer.is-built.is-highlighted {
+  filter: brightness(1.14) drop-shadow(0 0 7px rgba(253, 224, 71, 0.95));
+}
+
+.town-pano-layer.is-blueprint {
+  opacity: 0.28;
+  filter: sepia(1) brightness(0.8);
+  transition: filter 0.16s ease, opacity 0.16s ease;
+}
+
+.town-pano-layer.is-blueprint.is-highlighted {
+  opacity: 0.62;
+  filter: sepia(0.55) brightness(1.08)
+    drop-shadow(0 0 8px rgba(251, 191, 36, 0.9));
+}
+
+.town-pano-citadel-tag {
+  position: absolute;
+  z-index: 12;
+  pointer-events: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 4px 6px;
+}
+
+.town-pano-hitbox {
+  position: absolute;
+  background: transparent;
+  border: 1.5px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 2px;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.town-pano-hitbox:hover,
+.town-pano-hitbox.is-selected {
+  border-color: rgba(253, 224, 71, 0.82);
+  background: rgba(253, 224, 71, 0.06);
+}
+
+.pano-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.88);
+}
+
+.pano-pin-citadel {
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid var(--gold-highlight);
+  color: #fde047;
+}
+
+.pano-pin-stock {
+  background: rgba(14, 18, 28, 0.92);
+  border: 1px solid #4ade80;
+  color: #dcfce7;
+}
+
+.pano-pin-empty {
+  background: rgba(14, 18, 28, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  color: #cbd5e1;
+}
+
+.pano-pin-build {
+  background: linear-gradient(180deg, #b45309, #78350f);
+  border: 1px solid #fde047;
+  color: #fffbeb;
+}
+
+.pano-pin-build.cannot-afford {
+  background: rgba(30, 41, 59, 0.92);
+  border-color: rgba(248, 113, 113, 0.65);
+  color: #fecaca;
+}
+
+/* Bottom Half — Dwelling Cards */
 .town-dwellings-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
-  padding: 14px 18px;
+  gap: 9px;
+  padding: 8px 16px 10px;
   overflow-y: auto;
+  flex: 1;
+  min-height: 0;
 }
 
 .town-dwelling-card {
-  background: rgba(20, 29, 49, 0.94);
-  border: 1.5px solid rgba(148, 163, 184, 0.35);
-  border-radius: 10px;
-  padding: 11px 13px;
+  border-radius: 9px;
+  padding: 9px 11px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 .town-dwelling-card.is-built {
-  border-color: rgba(201, 154, 62, 0.65);
+  border-color: rgba(212, 175, 55, 0.68);
 }
 
 .town-dwelling-card.is-unbuilt {
   border-style: dashed;
-  border-color: rgba(245, 158, 11, 0.55);
-  background: rgba(15, 23, 42, 0.85);
+  border-color: rgba(245, 158, 11, 0.6);
+}
+
+.town-dwelling-card.is-selected-card {
+  border-color: #fde047;
+  box-shadow: 0 0 0 2px rgba(253, 224, 71, 0.45),
+    inset 0 1px 0 rgba(253, 224, 71, 0.35);
 }
 
 .dwelling-card-header {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
 }
 
 .dwelling-icon-wrap {
   position: relative;
-  width: 44px;
-  height: 44px;
-  border-radius: 9px;
-  background: rgba(11, 15, 25, 0.95);
-  border: 2px solid var(--border-gold);
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: rgba(10, 12, 18, 0.95);
+  border: 2px solid var(--gold-bevel);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
 
-.dwelling-emoji {
-  font-size: 21px;
-}
-
 .dwelling-tier-pill {
   position: absolute;
-  bottom: -5px;
-  right: -5px;
+  bottom: -4px;
+  right: -4px;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 8.5px;
   font-weight: 800;
-  padding: 1px 4px;
+  padding: 0 4px;
   border-radius: 4px;
   background: #0f172a;
-  border: 1px solid var(--border-gold-bright);
+  border: 1px solid var(--gold-highlight);
   color: #fde047;
 }
 
@@ -1952,27 +2575,28 @@ body,
 }
 
 .dwelling-name {
-  font-size: 14px;
-  font-weight: 800;
-  color: #f8fafc;
+  font-family: var(--font-serif);
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #fffbeb;
 }
 
 .dwelling-status-badge {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 800;
-  padding: 2px 6px;
+  padding: 1px 5px;
   border-radius: 4px;
 }
 
 .dwelling-status-badge.badge-built {
-  background: rgba(22, 163, 74, 0.22);
+  background: rgba(22, 163, 74, 0.24);
   color: #4ade80;
   border: 1px solid rgba(74, 222, 128, 0.45);
 }
 
 .dwelling-status-badge.badge-unbuilt {
-  background: rgba(245, 158, 11, 0.22);
+  background: rgba(245, 158, 11, 0.24);
   color: #fbbf24;
   border: 1px solid rgba(251, 191, 36, 0.45);
 }
@@ -1981,9 +2605,9 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11px;
-  color: #93c5fd;
-  margin-top: 2px;
+  font-size: 10.5px;
+  color: #bae6fd;
+  margin-top: 1px;
 }
 
 .dwelling-owned-tag {
@@ -1991,23 +2615,17 @@ body,
   color: #fde047;
 }
 
-.dwelling-desc {
-  font-size: 11px;
-  color: #cbd5e1;
-  line-height: 1.35;
-}
-
 .dwelling-stats-strip {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 5px 8px;
-  border-radius: 6px;
-  background: rgba(11, 15, 25, 0.85);
-  border: 1px solid var(--border-subtle);
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: rgba(10, 12, 18, 0.86);
+  border: 1px solid rgba(212, 175, 55, 0.28);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 10px;
   color: #e2e8f0;
 }
 
@@ -2016,22 +2634,22 @@ body,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11px;
+  font-size: 10.5px;
 }
 
 .dwelling-avail-box {
   display: flex;
   align-items: baseline;
-  gap: 5px;
+  gap: 4px;
 }
 
 .avail-label {
-  color: var(--text-muted);
+  color: #cbd5e1;
 }
 
 .avail-count {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 800;
 }
 
@@ -2044,13 +2662,13 @@ body,
 }
 
 .avail-growth {
-  font-size: 10px;
-  color: #38bdf8;
+  font-size: 9.5px;
+  color: #7dd3fc;
 }
 
 .dwelling-unit-cost {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   color: #fde047;
 }
@@ -2058,34 +2676,34 @@ body,
 .dwelling-unbuilt-box {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   padding-top: 4px;
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid rgba(212, 175, 55, 0.25);
 }
 
 .dwelling-unbuilt-note {
-  font-size: 10.5px;
+  font-size: 10px;
   color: #fef08a;
 }
 
 .dwelling-recruit-controls {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   padding-top: 4px;
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid rgba(212, 175, 55, 0.25);
 }
 
 .dwelling-slider-row {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .dwelling-slider-label {
   display: flex;
   justify-content: space-between;
-  font-size: 10.5px;
+  font-size: 10px;
   font-family: var(--font-mono);
   color: #cbd5e1;
 }
@@ -2096,13 +2714,14 @@ body,
 
 .dwelling-range-input {
   width: 100%;
+  height: 14px;
   accent-color: #fbbf24;
   cursor: pointer;
 }
 
 .dwelling-btn-row {
   display: flex;
-  gap: 8px;
+  gap: 7px;
 }
 
 .dwelling-recruit-max-btn {
@@ -2110,51 +2729,67 @@ body,
 }
 
 .town-modal-footer {
-  padding: 11px 18px;
-  background: rgba(15, 23, 42, 0.95);
-  border-top: 1px solid var(--border-gold);
+  padding: 8px 16px 10px;
+  background: rgba(10, 12, 18, 0.88);
+  border-top: 1.5px solid var(--gold-bevel);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .town-army-summary-header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
 
 .town-army-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-serif);
   font-size: 12px;
-  font-weight: 800;
-  color: var(--border-gold-bright);
+  font-weight: 700;
+  color: var(--gold-highlight);
+}
+
+.town-footer-hero-img {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid var(--gold-highlight);
+  image-rendering: pixelated;
 }
 
 .town-army-hint {
-  font-size: 10.5px;
-  color: var(--text-muted);
+  font-size: 10px;
+  color: #cbd5e1;
 }
 
 .town-army-slots-row {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 9px;
+  gap: 8px;
 }
 
 .town-army-slot-pill {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: rgba(24, 34, 56, 0.92);
-  border: 1px solid rgba(59, 130, 246, 0.45);
+  gap: 7px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgba(16, 22, 34, 0.92);
+  border: 1px solid rgba(212, 175, 55, 0.45);
 }
 
-.army-slot-icon {
-  font-size: 18px;
+.town-army-slot-portrait {
+  width: 24px;
+  height: 30px;
+  object-fit: contain;
+  image-rendering: pixelated;
 }
 
 .army-slot-info {
@@ -2165,22 +2800,26 @@ body,
 }
 
 .army-slot-name {
-  font-size: 11.5px;
-  font-weight: 800;
-  color: #f8fafc;
+  font-family: var(--font-serif);
+  font-size: 11px;
+  font-weight: 700;
+  color: #fffbeb;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .army-slot-math {
-  font-size: 9.5px;
+  font-size: 9px;
   font-family: var(--font-mono);
   color: #93c5fd;
 }
 
 .army-slot-count {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 900;
-  padding: 2px 8px;
+  padding: 2px 7px;
   border-radius: 999px;
   background: linear-gradient(180deg, #fde047, #f59e0b);
   color: #0f172a;
@@ -2200,8 +2839,8 @@ body,
 }
 
 .ow-res-pixel-icon {
-  width: 22px;
-  height: 15px;
+  width: 20px;
+  height: 14px;
   object-fit: contain;
   image-rendering: pixelated;
 }
@@ -2209,23 +2848,23 @@ body,
 .ow-stack-portrait-and-arch {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .ow-stack-unit-portrait {
-  width: 24px;
-  height: 32px;
+  width: 22px;
+  height: 28px;
   object-fit: contain;
   image-rendering: pixelated;
-  background: rgba(15, 23, 42, 0.85);
-  border: 1px solid rgba(201, 154, 62, 0.55);
+  background: rgba(10, 12, 18, 0.88);
+  border: 1px solid rgba(212, 175, 55, 0.55);
   border-radius: 4px;
   padding: 1px;
 }
 
 .ow-relic-pixel-img {
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   object-fit: contain;
   image-rendering: pixelated;
   border-radius: 5px;
@@ -2233,27 +2872,17 @@ body,
   flex-shrink: 0;
 }
 
-.town-citadel-banner-img {
-  height: 44px;
-  width: auto;
-  image-rendering: pixelated;
-  border-radius: 6px;
-  border: 1px solid rgba(251, 191, 36, 0.55);
-  background: rgba(15, 23, 42, 0.85);
-  padding: 2px 6px;
-}
-
 .dwelling-unit-portrait-img {
-  width: 32px;
-  height: 42px;
+  width: 28px;
+  height: 36px;
   object-fit: contain;
   image-rendering: pixelated;
 }
 
 .dwelling-building-sprite-img {
-  height: 44px;
+  height: 38px;
   width: auto;
-  max-width: 110px;
+  max-width: 96px;
   object-fit: contain;
   image-rendering: pixelated;
   margin-left: auto;
@@ -2261,26 +2890,23 @@ body,
 }
 
 /* =========================================================
-   HOMM2 IN-GAME MAP EDITOR & PROCEDURAL GENERATOR PANEL
+   HOMM2 MAP EDITOR & VORONOI REGION RMG STUDIO
+   (Docked cleanly on left so Right Minimap Column stays visible!)
    ========================================================= */
 .ow-map-editor-panel {
   position: absolute;
-  top: 64px;
-  right: 12px;
-  width: 318px;
-  max-height: calc(100vh - 205px);
+  top: 62px;
+  left: 10px;
+  width: 336px;
+  max-height: calc(100vh - 206px);
   overflow-y: auto;
-  background: rgba(11, 15, 25, 0.94);
-  border: 1.5px solid var(--border-gold-bright);
-  border-radius: 11px;
-  padding: 11px 13px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.82);
-  backdrop-filter: blur(10px);
+  border-radius: 10px;
+  padding: 10px 11px;
   pointer-events: auto;
-  z-index: 45;
+  z-index: 46;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .ow-map-editor-panel.is-hidden {
@@ -2291,21 +2917,22 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid rgba(201, 154, 62, 0.35);
-  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(212, 175, 55, 0.38);
+  padding-bottom: 5px;
 }
 
 .me-tag {
   font-size: 9px;
   font-weight: 800;
   letter-spacing: 0.08em;
-  color: #fbbf24;
+  color: #fde047;
 }
 
 .me-title {
+  font-family: var(--font-serif);
   font-size: 13.5px;
-  font-weight: 800;
-  color: #f8fafc;
+  font-weight: 700;
+  color: #fffbeb;
   margin: 0;
 }
 
@@ -2314,26 +2941,149 @@ body,
   font-size: 11px;
 }
 
+.me-toolbar-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.me-tool-pill {
+  padding: 4px 6px !important;
+  font-size: 10px !important;
+  white-space: nowrap;
+}
+
 .me-section {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  background: rgba(18, 25, 42, 0.78);
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  padding: 8px 9px;
+  background: rgba(10, 12, 18, 0.78);
+  border: 1px solid rgba(212, 175, 55, 0.35);
+  border-radius: 7px;
+  padding: 7px 8px;
+}
+
+.me-inspector-section {
+  border-color: #38bdf8;
+  background: rgba(12, 22, 38, 0.88);
+}
+
+.me-inspector-head,
+.me-section-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.me-tiny-btn {
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: rgba(15, 23, 42, 0.9);
+  color: #cbd5e1;
+  font-size: 10px;
+  cursor: pointer;
 }
 
 .me-section-title {
-  font-size: 10.5px;
-  font-weight: 800;
+  font-family: var(--font-serif);
+  font-size: 11px;
+  font-weight: 700;
   color: #fde047;
+}
+
+.me-size-pills {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.me-size-pill {
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(212, 175, 55, 0.4);
+  background: rgba(15, 23, 42, 0.9);
+  color: #cbd5e1;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.me-size-pill.is-active {
+  background: #16a34a;
+  border-color: #86efac;
+  color: #ffffff;
+}
+
+.me-terrain-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.me-terrain-chip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #e2e8f0;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.me-terrain-chip:hover {
+  border-color: #fde047;
+}
+
+.me-terrain-chip.is-active {
+  border-color: #4ade80;
+  background: rgba(22, 101, 52, 0.55);
+  color: #ffffff;
+}
+
+.me-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  flex-shrink: 0;
+}
+
+.me-cat-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+}
+
+.me-cat-tab {
+  padding: 3px 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(212, 175, 55, 0.32);
+  background: rgba(15, 23, 42, 0.85);
+  color: #cbd5e1;
+  font-size: 9.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.me-cat-tab.is-active {
+  background: linear-gradient(180deg, #a16207, #713f12);
+  border-color: #fde047;
+  color: #fffbeb;
 }
 
 .me-rmg-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 7px;
+  gap: 6px;
 }
 
 .me-field {
@@ -2352,11 +3102,11 @@ body,
 .me-input,
 .me-select {
   width: 100%;
-  background: rgba(11, 15, 25, 0.95);
-  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(8, 11, 18, 0.95);
+  border: 1px solid rgba(212, 175, 55, 0.42);
   border-radius: 5px;
   color: #f8fafc;
-  font-size: 11px;
+  font-size: 10.5px;
   padding: 4px 6px;
   font-family: var(--font-mono);
 }
@@ -2375,31 +3125,31 @@ body,
 
 .me-full-btn {
   grid-column: 1 / -1;
-  font-size: 11px;
-  padding: 6px 10px;
+  font-size: 10.5px;
+  padding: 5px 9px;
 }
 
 .me-half-btn {
-  font-size: 10.5px;
-  padding: 5px 8px;
+  font-size: 10px;
+  padding: 4px 7px;
 }
 
 .me-brush-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 5px;
+  gap: 4px;
 }
 
 .me-brush-btn {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 7px;
-  border-radius: 6px;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: 5px;
   background: rgba(15, 23, 42, 0.9);
   border: 1px solid rgba(148, 163, 184, 0.28);
   color: #e2e8f0;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
   cursor: pointer;
   text-align: left;
@@ -2412,9 +3162,33 @@ body,
 
 .me-brush-btn.is-active {
   border-color: #4ade80;
-  background: rgba(22, 101, 52, 0.52);
+  background: rgba(22, 101, 52, 0.55);
   color: #ffffff;
   box-shadow: 0 0 0 1px rgba(74, 222, 128, 0.45);
+}
+
+.me-stamp-icon {
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.me-stamp-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.me-stamp-meta strong {
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.me-stamp-meta small {
+  font-size: 8.5px;
+  font-family: var(--font-mono);
+  color: #fde047;
 }
 
 .me-hint {

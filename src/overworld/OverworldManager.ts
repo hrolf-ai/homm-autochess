@@ -10,17 +10,113 @@ import {
   UnitSnapshot,
 } from '../types/contracts';
 import { EventBus } from '../core/EventBus';
-import {
-  axialToOffset,
-  offsetToAxial,
-} from '../math/HexMath';
+import { axialToOffset, offsetToAxial } from '../math/HexMath';
 import { HeroState } from './HeroState';
 import {
+  computeAutoTileIndices,
   computeBuildingCollisionSet,
   generateProceduralOverworld,
+  getPOIFootprintOffsets,
+  getTerrainMoveProperties,
   MapTemplateId,
+  RandomMapOptions,
 } from './MapGenerator';
+import {
+  canStepBetweenTiles,
+  computeMonsterZOC,
+  EIGHT_WAY_DELTAS,
+  isStayFrontPOI,
+  MonsterZOCResult,
+  StepCheckContext,
+} from './PassabilityEngine';
 import { TownEconomyManager } from './TownEconomyManager';
+
+interface AStarHeapNode {
+  col: number;
+  row: number;
+  key: string;
+  g: number;
+  f: number;
+}
+
+function compareAStarNodes(a: AStarHeapNode, b: AStarHeapNode): number {
+  if (Math.abs(a.f - b.f) > 1e-6) return a.f - b.f;
+  if (Math.abs(a.g - b.g) > 1e-6) return a.g - b.g;
+  if (a.row !== b.row) return a.row - b.row;
+  return a.col - b.col;
+}
+
+/**
+ * Deterministic Binary Min-Heap for fast 8-way A* on up to 72x72+ Overworld maps.
+ */
+class DeterministicMinHeap {
+  private readonly items: AStarHeapNode[] = [];
+
+  public get size(): number {
+    return this.items.length;
+  }
+
+  public push(node: AStarHeapNode): void {
+    this.items.push(node);
+    this.bubbleUp(this.items.length - 1);
+  }
+
+  public pop(): AStarHeapNode | undefined {
+    if (this.items.length === 0) return undefined;
+    const top = this.items[0];
+    const last = this.items.pop()!;
+    if (this.items.length > 0) {
+      this.items[0] = last;
+      this.sinkDown(0);
+    }
+    return top;
+  }
+
+  private bubbleUp(idx: number): void {
+    while (idx > 0) {
+      const parentIdx = (idx - 1) >> 1;
+      if (compareAStarNodes(this.items[idx], this.items[parentIdx]) < 0) {
+        const tmp = this.items[idx];
+        this.items[idx] = this.items[parentIdx];
+        this.items[parentIdx] = tmp;
+        idx = parentIdx;
+      } else {
+        break;
+      }
+    }
+  }
+
+  private sinkDown(idx: number): void {
+    const n = this.items.length;
+    while (true) {
+      let smallest = idx;
+      const left = idx * 2 + 1;
+      const right = idx * 2 + 2;
+      if (left < n && compareAStarNodes(this.items[left], this.items[smallest]) < 0) {
+        smallest = left;
+      }
+      if (
+        right < n &&
+        compareAStarNodes(this.items[right], this.items[smallest]) < 0
+      ) {
+        smallest = right;
+      }
+      if (smallest !== idx) {
+        const tmp = this.items[idx];
+        this.items[idx] = this.items[smallest];
+        this.items[smallest] = tmp;
+        idx = smallest;
+      } else {
+        break;
+      }
+    }
+  }
+}
+
+const MAX_EDITOR_HISTORY = 25;
+const HERO_SCOUT_RADIUS = 6;
+const TOWN_SCOUT_RADIUS = 7;
+const DEFAULT_OBSERVATORY_RADIUS = 14;
 
 export class OverworldManager {
   public readonly eventBus: EventBus;
@@ -33,6 +129,7 @@ export class OverworldManager {
   private cols: number = 10;
   private rows: number = 8;
   private hexRadius: number = 1.0;
+  private staticMapUrl?: string;
 
   private tiles: Map<string, OverworldTileConfig> = new Map();
   private pois: Map<string, OverworldPOISnapshot> = new Map();
@@ -41,6 +138,12 @@ export class OverworldManager {
   public week: number = 1;
   public activeEncounterId: string | null = null;
   private citadelCoords: { col: number; row: number } = { col: 1, row: 1 };
+
+  private fogOfWarEnabled: boolean = false;
+  private readonly exploredSet: Set<string> = new Set();
+
+  private undoStack: OverworldDefinition[] = [];
+  private redoStack: OverworldDefinition[] = [];
 
   constructor(eventBus: EventBus) {
     this.eventBus = eventBus;
@@ -53,12 +156,20 @@ export class OverworldManager {
   }
 
   public loadOverworld(def: OverworldDefinition): void {
+    this.undoStack = [];
+    this.redoStack = [];
+    this.applyOverworldDefinition(def);
+  }
+
+  private applyOverworldDefinition(def: OverworldDefinition): void {
     this.id = def.id;
     this.name = def.name;
     this.subtitle = def.subtitle;
     this.cols = def.cols;
     this.rows = def.rows;
     this.hexRadius = def.hexRadius;
+    this.staticMapUrl = def.staticMapUrl;
+    this.fogOfWarEnabled = def.fogOfWarEnabled ?? false;
     this.day = 1;
     this.week = 1;
     this.activeEncounterId = null;
@@ -112,10 +223,62 @@ export class OverworldManager {
       });
     }
 
+    // Initialize Fog of War scouting exploration around Hero & Player Towns
+    this.exploredSet.clear();
+    this.revealAround(this.hero.col, this.hero.row, HERO_SCOUT_RADIUS);
+    for (const poi of this.pois.values()) {
+      if (poi.type === 'town') {
+        this.revealAround(poi.col, poi.row, TOWN_SCOUT_RADIUS);
+      }
+    }
+
     this.eventBus.emit('OVERWORLD_STATE_CHANGED', {
       snapshot: this.getSnapshot(),
     });
   }
+
+  // ============================================================================
+  // Fog of War (`Shroud`) & Scouting Radius API
+  // ============================================================================
+
+  public revealAround(col: number, row: number, radius: number): void {
+    const rSq = radius * radius;
+    const minC = Math.max(0, Math.floor(col - radius));
+    const maxC = Math.min(this.cols - 1, Math.ceil(col + radius));
+    const minR = Math.max(0, Math.floor(row - radius));
+    const maxR = Math.min(this.rows - 1, Math.ceil(row + radius));
+
+    for (let r = minR; r <= maxR; r++) {
+      for (let c = minC; c <= maxC; c++) {
+        const dx = c - col;
+        const dy = r - row;
+        if (dx * dx + dy * dy <= rSq) {
+          this.exploredSet.add(this.tileKey(c, r));
+        }
+      }
+    }
+  }
+
+  public toggleFogOfWar(enabled?: boolean): boolean {
+    this.fogOfWarEnabled =
+      enabled !== undefined ? enabled : !this.fogOfWarEnabled;
+    this.eventBus.emit('OVERWORLD_STATE_CHANGED', {
+      snapshot: this.getSnapshot(),
+    });
+    return this.fogOfWarEnabled;
+  }
+
+  public isFogOfWarEnabled(): boolean {
+    return this.fogOfWarEnabled;
+  }
+
+  public isTileExplored(col: number, row: number): boolean {
+    return this.exploredSet.has(this.tileKey(col, row));
+  }
+
+  // ============================================================================
+  // Queries, Snapshots & Monster ZOC
+  // ============================================================================
 
   public getTileAt(col: number, row: number): OverworldTileConfig | undefined {
     const t = this.tiles.get(this.tileKey(col, row));
@@ -126,6 +289,31 @@ export class OverworldManager {
     for (const poi of this.pois.values()) {
       if (poi.col === col && poi.row === row) {
         return { ...poi, hex: { ...poi.hex } };
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Returns the POI whose action tile OR impassable multi-tile footprint occupies (col, row).
+   */
+  public getPOIAtFootprint(
+    col: number,
+    row: number
+  ): OverworldPOISnapshot | undefined {
+    const direct = this.getPOIAt(col, row);
+    if (direct) return direct;
+
+    for (const poi of this.pois.values()) {
+      if (poi.type === 'enemy_army' && poi.defeated) continue;
+      if ((poi.type === 'treasure_chest' || poi.isStayFront) && poi.defeated) {
+        continue;
+      }
+      const offsets = getPOIFootprintOffsets(poi, this.cols);
+      for (const { dCol, dRow } of offsets) {
+        if (poi.col + dCol === col && poi.row + dRow === row) {
+          return { ...poi, hex: { ...poi.hex } };
+        }
       }
     }
     return undefined;
@@ -153,8 +341,32 @@ export class OverworldManager {
     return { goldIncome, crystalIncome };
   }
 
+  public getBuildingCollisionSet(): Set<string> {
+    return computeBuildingCollisionSet(
+      this.cols,
+      this.rows,
+      this.tiles,
+      this.pois.values(),
+      { col: this.hero.col, row: this.hero.row }
+    );
+  }
+
+  public getMonsterZOC(buildingBlocked?: Set<string>): MonsterZOCResult {
+    const footprintSet = buildingBlocked ?? this.getBuildingCollisionSet();
+    return computeMonsterZOC(
+      this.cols,
+      this.rows,
+      this.tiles,
+      this.pois.values(),
+      footprintSet
+    );
+  }
+
   public getSnapshot(): OverworldSnapshot {
     const { goldIncome, crystalIncome } = this.getDailyIncome();
+    const buildingBlocked = this.getBuildingCollisionSet();
+    const { zocList } = this.getMonsterZOC(buildingBlocked);
+
     return {
       id: this.id,
       name: this.name,
@@ -175,17 +387,31 @@ export class OverworldManager {
         hex: { ...p.hex },
       })),
       activeEncounterId: this.activeEncounterId,
+      staticMapUrl: this.staticMapUrl,
+      fogOfWarEnabled: this.fogOfWarEnabled,
+      exploredTiles: Array.from(this.exploredSet),
+      zocTiles: zocList,
+      blockedFootprintTiles: Array.from(buildingBlocked),
     };
   }
 
-  public getBuildingCollisionSet(): Set<string> {
-    return computeBuildingCollisionSet(
-      this.cols,
-      this.rows,
-      this.tiles,
-      this.pois.values(),
-      { col: this.hero.col, row: this.hero.row }
-    );
+  // ============================================================================
+  // HoMM2 8-Directional Pathfinding, Directional Gates, Stay-Front & Monster ZOC
+  // ============================================================================
+
+  private buildActivePOIMap(): Map<string, OverworldPOISnapshot> {
+    const map = new Map<string, OverworldPOISnapshot>();
+    for (const poi of this.pois.values()) {
+      if (poi.type === 'enemy_army' && poi.defeated) continue;
+      if (
+        (poi.type === 'treasure_chest' || poi.isStayFront) &&
+        (poi.visited || poi.defeated)
+      ) {
+        continue;
+      }
+      map.set(this.tileKey(poi.col, poi.row), poi);
+    }
+    return map;
   }
 
   public findOverworldPath(
@@ -196,15 +422,24 @@ export class OverworldManager {
     totalCost: number;
     reachableThisTurn: AxialCoord[];
   } {
-    const targetTile = this.tiles.get(this.tileKey(targetCol, targetRow));
+    if (this.hero.col === targetCol && this.hero.row === targetRow) {
+      return { path: [], totalCost: 0, reachableThisTurn: [] };
+    }
+
+    const targetKey = this.tileKey(targetCol, targetRow);
+    const targetTile = this.tiles.get(targetKey);
     const buildingBlocked = this.getBuildingCollisionSet();
     if (
       !targetTile ||
       !targetTile.passable ||
-      buildingBlocked.has(this.tileKey(targetCol, targetRow))
+      buildingBlocked.has(targetKey)
     ) {
       return { path: [], totalCost: 0, reachableThisTurn: [] };
     }
+
+    const poiByCoord = this.buildActivePOIMap();
+    const zoc = this.getMonsterZOC(buildingBlocked);
+    const targetPoi = poiByCoord.get(targetKey);
 
     const blockedSet = new Set<string>(buildingBlocked);
     for (const tile of this.tiles.values()) {
@@ -213,22 +448,56 @@ export class OverworldManager {
       }
     }
 
+    // Block transit through undefeated monsters and uncollected Stay-Front pickups
     for (const poi of this.pois.values()) {
-      if (
-        poi.type === 'enemy_army' &&
-        !poi.defeated &&
-        (poi.col !== targetCol || poi.row !== targetRow)
-      ) {
-        blockedSet.add(this.tileKey(poi.col, poi.row));
+      const pKey = this.tileKey(poi.col, poi.row);
+      if (poi.type === 'enemy_army' && !poi.defeated) {
+        blockedSet.add(pKey);
+      } else if (isStayFrontPOI(poi)) {
+        blockedSet.add(pKey);
       }
     }
+
+    // Monster Zone of Control pathing filter:
+    // - If targeting an undefeated monster M (or a tile inside M's ZOC), allow M's ZOC tiles
+    //   while still blocking other monsters' ZOCs.
+    // - Otherwise (peaceful pathing), block ALL monster ZOC tiles so A* routes around them!
+    const targetGuardMonster = zoc.zocByTileKey.get(targetKey);
+    for (const [zKey, monstersAtKey] of zoc.zocAllMonstersByTileKey.entries()) {
+      if (!targetGuardMonster) {
+        blockedSet.add(zKey);
+      } else {
+        const sharedWithTargetMonster = monstersAtKey.some(
+          (m) => m.id === targetGuardMonster.id
+        );
+        if (!sharedWithTargetMonster) {
+          blockedSet.add(zKey);
+        }
+      }
+    }
+
+    const isGoalSpecialTarget = Boolean(
+      targetPoi &&
+        (isStayFrontPOI(targetPoi) ||
+          (targetPoi.type === 'enemy_army' && !targetPoi.defeated))
+    );
+
+    const stepCtx: StepCheckContext = {
+      cols: this.cols,
+      rows: this.rows,
+      tiles: this.tiles,
+      blockedSet,
+      buildingFootprintSet: buildingBlocked,
+      poiByCoord,
+      allowGoalKey: isGoalSpecialTarget ? targetKey : undefined,
+    };
 
     const squareSteps = this.findSquarePathAStar(
       this.hero.col,
       this.hero.row,
       targetCol,
       targetRow,
-      blockedSet
+      stepCtx
     );
     const path = squareSteps.map((s) => offsetToAxial(s.col, s.row));
 
@@ -239,8 +508,19 @@ export class OverworldManager {
     for (let i = 0; i < path.length; i++) {
       const stepHex = path[i];
       const { col, row } = squareSteps[i];
-      const stepTile = this.tiles.get(this.tileKey(col, row));
-      const stepCost = Math.max(1, stepTile?.moveCost ?? 1);
+      const sKey = this.tileKey(col, row);
+      const sPoi = poiByCoord.get(sKey);
+      const isFinalSpecial =
+        i === path.length - 1 &&
+        Boolean(
+          sPoi &&
+            (isStayFrontPOI(sPoi) ||
+              (sPoi.type === 'enemy_army' && !sPoi.defeated))
+        );
+      const stepTile = this.tiles.get(sKey);
+      const stepCost = isFinalSpecial
+        ? 1
+        : Math.max(1, stepTile?.moveCost ?? 1);
       totalCost += stepCost;
 
       if (remainingMP >= stepCost || (i === 0 && remainingMP > 0)) {
@@ -255,31 +535,18 @@ export class OverworldManager {
   }
 
   /**
-   * Deterministic 8-directional Square-Grid A* (HoMM2 Adventure Map movement).
-   * Supports N, E, S, W orthogonal steps and NE, SE, SW, NW diagonal steps,
-   * with a √2 search penalty on diagonals so straight roads/paths are preferred.
+   * Deterministic 8-directional Square-Grid A* using Binary Min-Heap + PassabilityEngine.
    */
   private findSquarePathAStar(
     startCol: number,
     startRow: number,
     goalCol: number,
     goalRow: number,
-    blockedSet: Set<string>
+    stepCtx: StepCheckContext
   ): Array<{ col: number; row: number }> {
     if (startCol === goalCol && startRow === goalRow) {
       return [];
     }
-
-    const dirs = [
-      { dCol: 0, dRow: -1, diag: false }, // N
-      { dCol: 1, dRow: 0, diag: false },  // E
-      { dCol: 0, dRow: 1, diag: false },  // S
-      { dCol: -1, dRow: 0, diag: false }, // W
-      { dCol: 1, dRow: -1, diag: true },  // NE
-      { dCol: 1, dRow: 1, diag: true },   // SE
-      { dCol: -1, dRow: 1, diag: true },  // SW
-      { dCol: -1, dRow: -1, diag: true }, // NW
-    ];
 
     const heuristic = (c: number, r: number): number => {
       const dx = Math.abs(c - goalCol);
@@ -290,35 +557,21 @@ export class OverworldManager {
     const startKey = this.tileKey(startCol, startRow);
     const goalKey = this.tileKey(goalCol, goalRow);
 
-    const openList: Array<{
-      col: number;
-      row: number;
-      key: string;
-      g: number;
-      f: number;
-    }> = [
-      {
-        col: startCol,
-        row: startRow,
-        key: startKey,
-        g: 0,
-        f: heuristic(startCol, startRow),
-      },
-    ];
+    const openHeap = new DeterministicMinHeap();
+    openHeap.push({
+      col: startCol,
+      row: startRow,
+      key: startKey,
+      g: 0,
+      f: heuristic(startCol, startRow),
+    });
 
     const gScore = new Map<string, number>([[startKey, 0]]);
     const cameFrom = new Map<string, { col: number; row: number; key: string }>();
     const closedSet = new Set<string>();
 
-    while (openList.length > 0) {
-      openList.sort((a, b) => {
-        if (Math.abs(a.f - b.f) > 1e-6) return a.f - b.f;
-        if (Math.abs(a.g - b.g) > 1e-6) return a.g - b.g;
-        if (a.row !== b.row) return a.row - b.row;
-        return a.col - b.col;
-      });
-
-      const current = openList.shift()!;
+    while (openHeap.size > 0) {
+      const current = openHeap.pop()!;
       if (current.key === goalKey) {
         const result: Array<{ col: number; row: number }> = [];
         let cur: { col: number; row: number; key: string } | undefined = current;
@@ -333,7 +586,7 @@ export class OverworldManager {
       if (closedSet.has(current.key)) continue;
       closedSet.add(current.key);
 
-      for (const dir of dirs) {
+      for (const dir of EIGHT_WAY_DELTAS) {
         const nCol = current.col + dir.dCol;
         const nRow = current.row + dir.dRow;
         if (nCol < 0 || nCol >= this.cols || nRow < 0 || nRow >= this.rows) {
@@ -341,25 +594,17 @@ export class OverworldManager {
         }
 
         const nKey = this.tileKey(nCol, nRow);
-        if (closedSet.has(nKey) || blockedSet.has(nKey)) {
+        if (closedSet.has(nKey)) continue;
+
+        if (!canStepBetweenTiles(current.col, current.row, nCol, nRow, stepCtx)) {
           continue;
         }
 
-        // Prevent diagonal corner-cutting between two orthogonally adjacent blocked tiles
-        if (dir.diag) {
-          const adj1Blocked = blockedSet.has(
-            this.tileKey(current.col + dir.dCol, current.row)
-          );
-          const adj2Blocked = blockedSet.has(
-            this.tileKey(current.col, current.row + dir.dRow)
-          );
-          if (adj1Blocked && adj2Blocked) {
-            continue;
-          }
-        }
-
         const nTile = this.tiles.get(nKey);
-        const baseStepCost = Math.max(1, nTile?.moveCost ?? 1);
+        const baseStepCost =
+          nKey === stepCtx.allowGoalKey
+            ? 1
+            : Math.max(1, nTile?.moveCost ?? 1);
         const roadBonus = !dir.diag && nTile?.terrain === 'road' ? 0.92 : 1.0;
         const stepWeight =
           baseStepCost * (dir.diag ? 1.41421356 : 1.0) * roadBonus;
@@ -373,14 +618,13 @@ export class OverworldManager {
             row: current.row,
             key: current.key,
           });
-          const f = tentativeG + heuristic(nCol, nRow);
-          const existing = openList.find((item) => item.key === nKey);
-          if (existing) {
-            existing.g = tentativeG;
-            existing.f = f;
-          } else {
-            openList.push({ col: nCol, row: nRow, key: nKey, g: tentativeG, f });
-          }
+          openHeap.push({
+            col: nCol,
+            row: nRow,
+            key: nKey,
+            g: tentativeG,
+            f: tentativeG + heuristic(nCol, nRow),
+          });
         }
       }
     }
@@ -423,31 +667,86 @@ export class OverworldManager {
       };
     }
 
+    const buildingBlocked = this.getBuildingCollisionSet();
+    const zoc = this.getMonsterZOC(buildingBlocked);
+
     const fromHex = { ...this.hero.hex };
     const pathTaken: AxialCoord[] = [];
+    let spentAnyAction = false;
+    let interceptedMonster: OverworldPOISnapshot | undefined;
+    let stayFrontPickupTarget: OverworldPOISnapshot | undefined;
 
     for (let i = 0; i < path.length; i++) {
       const stepHex = path[i];
       const { col, row } = axialToOffset(stepHex);
-      const tile = this.tiles.get(this.tileKey(col, row));
+      const stepKey = this.tileKey(col, row);
+      const stepPoi = this.findInternalPOIAt(col, row);
+
+      // 1. Stay-Front Pickup (Treasure Chest / Campfire / Resource Pile):
+      // Hero halts on the adjacent stand tile without stepping onto (col, row)!
+      if (stepPoi && isStayFrontPOI(stepPoi)) {
+        if (
+          this.hero.movementPoints >= 1 ||
+          (!spentAnyAction && this.hero.movementPoints > 0)
+        ) {
+          this.hero.movementPoints = Math.max(0, this.hero.movementPoints - 1);
+          spentAnyAction = true;
+
+          // If an undefeated monster guards this pickup tile, trigger combat first!
+          const guardMonster = zoc.zocByTileKey.get(stepKey);
+          if (guardMonster && !guardMonster.defeated) {
+            interceptedMonster = this.pois.get(guardMonster.id) ?? guardMonster;
+          } else {
+            stayFrontPickupTarget = stepPoi;
+          }
+        }
+        break;
+      }
+
+      // 2. Direct attack on an adjacent undefeated Monster tile:
+      // Hero fights from the adjacent stand tile rather than overlapping the monster's tile.
+      if (stepPoi && stepPoi.type === 'enemy_army' && !stepPoi.defeated) {
+        if (
+          this.hero.movementPoints >= 1 ||
+          (!spentAnyAction && this.hero.movementPoints > 0)
+        ) {
+          this.hero.movementPoints = Math.max(0, this.hero.movementPoints - 1);
+          spentAnyAction = true;
+          interceptedMonster = stepPoi;
+        }
+        break;
+      }
+
+      // 3. Standard movement step onto (col, row)
+      const tile = this.tiles.get(stepKey);
       const stepMoveCost = Math.max(1, tile?.moveCost ?? 1);
 
       if (
         this.hero.movementPoints >= stepMoveCost ||
-        (pathTaken.length === 0 && this.hero.movementPoints > 0)
+        (!spentAnyAction && this.hero.movementPoints > 0)
       ) {
         this.hero.movementPoints = Math.max(
           0,
           this.hero.movementPoints - stepMoveCost
         );
         this.hero.setPosition(col, row);
+        this.revealAround(col, row, HERO_SCOUT_RADIUS);
         pathTaken.push({ ...stepHex });
+        spentAnyAction = true;
+
+        // 4. Monster Zone of Control Interception:
+        // Stepping onto ANY tile protected by an undefeated monster immediately halts the Hero and triggers combat!
+        const zocGuard = zoc.zocByTileKey.get(stepKey);
+        if (zocGuard && !zocGuard.defeated) {
+          interceptedMonster = this.pois.get(zocGuard.id) ?? zocGuard;
+          break;
+        }
       } else {
         break;
       }
     }
 
-    if (pathTaken.length === 0) {
+    if (!spentAnyAction) {
       return {
         moved: false,
         pathTaken: [],
@@ -455,21 +754,33 @@ export class OverworldManager {
       };
     }
 
-    this.eventBus.emit('HERO_MOVED_OVERWORLD', {
-      fromHex,
-      toHex: { ...this.hero.hex },
-      path: pathTaken.map((h) => ({ ...h })),
-      remainingMP: this.hero.movementPoints,
-    });
+    if (pathTaken.length > 0) {
+      this.eventBus.emit('HERO_MOVED_OVERWORLD', {
+        fromHex,
+        toHex: { ...this.hero.hex },
+        path: pathTaken.map((h) => ({ ...h })),
+        remainingMP: this.hero.movementPoints,
+      });
+    }
 
     let triggeredEncounter: OverworldPOISnapshot | undefined;
     let visitedPOI: OverworldPOISnapshot | undefined;
 
-    const poi = this.findInternalPOIAt(this.hero.col, this.hero.row);
-    if (poi) {
-      const resolution = this.resolvePOIInteraction(poi);
+    if (interceptedMonster) {
+      const resolution = this.resolvePOIInteraction(interceptedMonster);
       triggeredEncounter = resolution.triggeredEncounter;
       visitedPOI = resolution.visitedPOI;
+    } else if (stayFrontPickupTarget) {
+      const resolution = this.resolvePOIInteraction(stayFrontPickupTarget);
+      triggeredEncounter = resolution.triggeredEncounter;
+      visitedPOI = resolution.visitedPOI;
+    } else {
+      const poi = this.findInternalPOIAt(this.hero.col, this.hero.row);
+      if (poi) {
+        const resolution = this.resolvePOIInteraction(poi);
+        triggeredEncounter = resolution.triggeredEncounter;
+        visitedPOI = resolution.visitedPOI;
+      }
     }
 
     this.eventBus.emit('OVERWORLD_STATE_CHANGED', {
@@ -504,6 +815,7 @@ export class OverworldManager {
       case 'town': {
         poi.visited = true;
         poi.owner = 'player';
+        this.revealAround(poi.col, poi.row, TOWN_SCOUT_RADIUS);
         const snap = { ...poi, hex: { ...poi.hex } };
         this.eventBus.emit('OVERWORLD_POI_VISITED', {
           poi: snap,
@@ -604,6 +916,20 @@ export class OverworldManager {
         const firstVisit = !poi.visited;
         poi.visited = true;
         poi.owner = 'player';
+
+        // Redwood Observatory / Watchtower scouting reveal
+        if (
+          poi.spriteVariant === 'observatory' ||
+          poi.scoutRadius !== undefined ||
+          poi.icon === '🔭'
+        ) {
+          this.revealAround(
+            poi.col,
+            poi.row,
+            poi.scoutRadius ?? DEFAULT_OBSERVATORY_RADIUS
+          );
+        }
+
         const artifactId = poi.artifactId ?? 'soul_harvester';
         if (firstVisit && artifactId) {
           this.hero.discoverArtifact(artifactId);
@@ -776,6 +1102,11 @@ export class OverworldManager {
     // Defeat or retreat: return Hero to Haven Citadel with fallback guard stack
     this.activeEncounterId = null;
     this.hero.setPosition(this.citadelCoords.col, this.citadelCoords.row);
+    this.revealAround(
+      this.citadelCoords.col,
+      this.citadelCoords.row,
+      HERO_SCOUT_RADIUS
+    );
 
     this.eventBus.emit('OVERWORLD_STATE_CHANGED', {
       snapshot: this.getSnapshot(),
@@ -795,46 +1126,116 @@ export class OverworldManager {
   }
 
   // ============================================================================
-  // HoMM2 In-Game Map Editor & Procedural Random Map Generator API
+  // HoMM2 In-Game Map Editor (Brushes, Undo/Redo, Custom POI Inspector) & RMG API
   // ============================================================================
+
+  private pushUndoSnapshot(): void {
+    if (this.undoStack.length >= MAX_EDITOR_HISTORY) {
+      this.undoStack.shift();
+    }
+    this.undoStack.push(this.exportOverworldDefinition());
+    this.redoStack = [];
+  }
+
+  public canUndoEditor(): boolean {
+    return this.undoStack.length > 0;
+  }
+
+  public canRedoEditor(): boolean {
+    return this.redoStack.length > 0;
+  }
+
+  public undoEditorAction(): boolean {
+    if (this.undoStack.length === 0) return false;
+    if (this.redoStack.length >= MAX_EDITOR_HISTORY) {
+      this.redoStack.shift();
+    }
+    this.redoStack.push(this.exportOverworldDefinition());
+    const prevDef = this.undoStack.pop()!;
+    this.applyOverworldDefinition(prevDef);
+    return true;
+  }
+
+  public redoEditorAction(): boolean {
+    if (this.redoStack.length === 0) return false;
+    if (this.undoStack.length >= MAX_EDITOR_HISTORY) {
+      this.undoStack.shift();
+    }
+    this.undoStack.push(this.exportOverworldDefinition());
+    const nextDef = this.redoStack.pop()!;
+    this.applyOverworldDefinition(nextDef);
+    return true;
+  }
+
+  public paintTerrainBrush(
+    centerCol: number,
+    centerRow: number,
+    terrain: OverworldTerrainType,
+    brushSize: 1 | 2 | 3 = 1
+  ): void {
+    const coords: Array<{ col: number; row: number }> = [];
+    if (brushSize === 1) {
+      coords.push({ col: centerCol, row: centerRow });
+    } else if (brushSize === 2) {
+      for (let dr = 0; dr <= 1; dr++) {
+        for (let dc = 0; dc <= 1; dc++) {
+          coords.push({ col: centerCol + dc, row: centerRow + dr });
+        }
+      }
+    } else {
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          coords.push({ col: centerCol + dc, row: centerRow + dr });
+        }
+      }
+    }
+
+    const validCoords = coords.filter(
+      ({ col, row }) =>
+        col >= 0 && col < this.cols && row >= 0 && row < this.rows
+    );
+    if (validCoords.length === 0) return;
+
+    this.pushUndoSnapshot();
+
+    const { passable, moveCost } = getTerrainMoveProperties(terrain);
+    for (const { col, row } of validCoords) {
+      this.tiles.set(this.tileKey(col, row), {
+        col,
+        row,
+        terrain,
+        moveCost,
+        passable,
+      });
+    }
+
+    computeAutoTileIndices(this.cols, this.rows, this.tiles);
+
+    this.eventBus.emit('OVERWORLD_STATE_CHANGED', {
+      snapshot: this.getSnapshot(),
+    });
+  }
 
   public paintTileTerrain(
     col: number,
     row: number,
     terrain: OverworldTerrainType
   ): void {
-    if (col < 0 || col >= this.cols || row < 0 || row >= this.rows) return;
-    const passable = terrain !== 'mountain' && terrain !== 'water';
-    const moveCost =
-      terrain === 'forest'
-        ? 2
-        : terrain === 'mountain' || terrain === 'water'
-          ? 99
-          : 1;
-    this.tiles.set(this.tileKey(col, row), {
-      col,
-      row,
-      terrain,
-      moveCost,
-      passable,
-    });
-    this.eventBus.emit('OVERWORLD_STATE_CHANGED', {
-      snapshot: this.getSnapshot(),
-    });
+    this.paintTerrainBrush(col, row, terrain, 1);
   }
 
   public placeOrReplacePOI(poiConfig: OverworldPOIConfig): void {
     const { col, row } = poiConfig;
     if (col < 0 || col >= this.cols || row < 0 || row >= this.rows) return;
 
-    // Remove any existing POI at this coordinate
+    this.pushUndoSnapshot();
+
     for (const [id, existing] of Array.from(this.pois.entries())) {
       if (existing.col === col && existing.row === row) {
         this.pois.delete(id);
       }
     }
 
-    // Ensure the entrance tile is passable
     const currentTile = this.tiles.get(this.tileKey(col, row));
     if (!currentTile || !currentTile.passable) {
       this.tiles.set(this.tileKey(col, row), {
@@ -863,35 +1264,102 @@ export class OverworldManager {
 
     this.pois.set(poiConfig.id, {
       ...poiConfig,
+      enemyStacks: poiConfig.enemyStacks
+        ? poiConfig.enemyStacks.map((s) => ({
+            ...s,
+            artifacts: s.artifacts ? [...s.artifacts] : undefined,
+          }))
+        : undefined,
       hex: offsetToAxial(col, row),
       owner,
       visited: poiConfig.type === 'town',
       defeated: false,
     });
 
+    if (poiConfig.type === 'town') {
+      this.citadelCoords = { col, row };
+      this.revealAround(col, row, TOWN_SCOUT_RADIUS);
+    }
+
     this.eventBus.emit('OVERWORLD_STATE_CHANGED', {
       snapshot: this.getSnapshot(),
     });
   }
 
+  public updatePOI(poiId: string, patch: Partial<OverworldPOIConfig>): boolean {
+    const existing = this.pois.get(poiId);
+    if (!existing) return false;
+
+    this.pushUndoSnapshot();
+
+    const nextCol =
+      patch.col !== undefined
+        ? Math.max(0, Math.min(this.cols - 1, patch.col))
+        : existing.col;
+    const nextRow =
+      patch.row !== undefined
+        ? Math.max(0, Math.min(this.rows - 1, patch.row))
+        : existing.row;
+    const nextType = patch.type ?? existing.type;
+
+    const updated: OverworldPOISnapshot = {
+      ...existing,
+      ...patch,
+      id: existing.id,
+      type: nextType,
+      col: nextCol,
+      row: nextRow,
+      hex: offsetToAxial(nextCol, nextRow),
+      enemyStacks: patch.enemyStacks
+        ? patch.enemyStacks.map((s) => ({
+            ...s,
+            artifacts: s.artifacts ? [...s.artifacts] : undefined,
+          }))
+        : existing.enemyStacks,
+    };
+
+    if (nextType === 'town') {
+      this.citadelCoords = { col: nextCol, row: nextRow };
+    }
+
+    this.pois.set(existing.id, updated);
+
+    this.eventBus.emit('OVERWORLD_STATE_CHANGED', {
+      snapshot: this.getSnapshot(),
+    });
+    return true;
+  }
+
   public removePOIAt(col: number, row: number): boolean {
-    let removed = false;
-    for (const [id, existing] of Array.from(this.pois.entries())) {
+    let targetId: string | undefined;
+    for (const [id, existing] of this.pois.entries()) {
       if (existing.col === col && existing.row === row) {
-        this.pois.delete(id);
-        removed = true;
+        targetId = id;
+        break;
       }
     }
-    if (removed) {
-      this.eventBus.emit('OVERWORLD_STATE_CHANGED', {
-        snapshot: this.getSnapshot(),
-      });
+    if (!targetId) {
+      const footprintMatch = this.getPOIAtFootprint(col, row);
+      if (footprintMatch) {
+        targetId = footprintMatch.id;
+      }
     }
-    return removed;
+
+    if (!targetId) return false;
+
+    this.pushUndoSnapshot();
+    this.pois.delete(targetId);
+
+    this.eventBus.emit('OVERWORLD_STATE_CHANGED', {
+      snapshot: this.getSnapshot(),
+    });
+    return true;
   }
 
   public setHeroPositionEditor(col: number, row: number): void {
     if (col < 0 || col >= this.cols || row < 0 || row >= this.rows) return;
+    this.pushUndoSnapshot();
+
     const t = this.tiles.get(this.tileKey(col, row));
     if (!t || !t.passable) {
       this.tiles.set(this.tileKey(col, row), {
@@ -903,6 +1371,7 @@ export class OverworldManager {
       });
     }
     this.hero.setPosition(col, row);
+    this.revealAround(col, row, HERO_SCOUT_RADIUS);
     this.eventBus.emit('OVERWORLD_STATE_CHANGED', {
       snapshot: this.getSnapshot(),
     });
@@ -912,7 +1381,11 @@ export class OverworldManager {
     seed: number,
     template: MapTemplateId = 'valley',
     cols = 12,
-    rows = 10
+    rows = 10,
+    extraOptions?: {
+      monsterStrength?: RandomMapOptions['monsterStrength'];
+      resourceDensity?: RandomMapOptions['resourceDensity'];
+    }
   ): OverworldDefinition {
     const baseDef = this.exportOverworldDefinition();
     const generated = generateProceduralOverworld({
@@ -921,6 +1394,8 @@ export class OverworldManager {
       rows,
       template,
       baseDefinition: baseDef,
+      monsterStrength: extraOptions?.monsterStrength,
+      resourceDensity: extraOptions?.resourceDensity,
     });
     this.loadOverworld(generated);
     return generated;
@@ -936,6 +1411,8 @@ export class OverworldManager {
       cols: this.cols,
       rows: this.rows,
       hexRadius: this.hexRadius,
+      staticMapUrl: this.staticMapUrl,
+      fogOfWarEnabled: this.fogOfWarEnabled,
       startingHero: {
         id: heroSnap.id,
         name: heroSnap.name,
@@ -974,7 +1451,15 @@ export class OverworldManager {
       tiles: Array.from(this.tiles.values()).map((t) => ({ ...t })),
       pois: Array.from(this.pois.values()).map((p) => {
         const { hex: _h, owner: _o, visited: _v, defeated: _d, ...cfg } = p;
-        return cfg;
+        return {
+          ...cfg,
+          enemyStacks: cfg.enemyStacks
+            ? cfg.enemyStacks.map((s) => ({
+                ...s,
+                artifacts: s.artifacts ? [...s.artifacts] : undefined,
+              }))
+            : undefined,
+        };
       }),
     };
   }

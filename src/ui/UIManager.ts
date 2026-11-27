@@ -6,7 +6,9 @@ import {
   ArtifactDefinition,
   AxialCoord,
   BenchUnitConfig,
+  CameraViewportNormalized,
   CombatPhase,
+  EditorGhostPreview,
   GameEventMap,
   GameMode,
   HeroSnapshot,
@@ -14,6 +16,7 @@ import {
   OverworldDefinition,
   OverworldPOIConfig,
   OverworldPOISnapshot,
+  OverworldScenarioId,
   OverworldSnapshot,
   OverworldTerrainType,
   TeamId,
@@ -95,18 +98,36 @@ export interface BoardRenderAdapter {
   projectOverworldHex?: ProjectOverworldHexFn;
   projectHeroPosition?: () => { x: number; y: number; visible: boolean } | null;
   setEditorOverlayActive?: (active: boolean) => void;
+  // Optional Phase 4 Minimap, Camera & Editor Debug adapters
+  getOverworldViewportNormalized?: () => CameraViewportNormalized | null;
+  panOverworldNormalized?: (normX: number, normY: number) => void;
+  centerCameraOnHero?: () => void;
+  setEditorGhostPreview?: (preview: EditorGhostPreview | null) => void;
+  setEditorPassabilityDebug?: (enabled: boolean) => void;
 }
 
 export interface OverworldControllerAdapter {
   getSnapshot(): OverworldSnapshot;
+  loadScenario?: (scenarioId: OverworldScenarioId) => void;
+  toggleFogOfWar?: (enabled?: boolean) => boolean;
   paintTileTerrain?: (
     col: number,
     row: number,
     terrain: OverworldTerrainType
   ) => void;
+  paintTerrainBrush?: (
+    col: number,
+    row: number,
+    terrain: OverworldTerrainType,
+    brushSize: 1 | 2 | 3
+  ) => void;
   placeOrReplacePOI?: (poi: OverworldPOIConfig) => void;
+  updatePOI?: (poiId: string, patch: Partial<OverworldPOIConfig>) => boolean;
   removePOIAt?: (col: number, row: number) => void;
   setHeroPositionEditor?: (col: number, row: number) => void;
+  undoEditorAction?: () => boolean;
+  redoEditorAction?: () => boolean;
+  loadCustomDefinition?: (def: OverworldDefinition) => void;
   generateRandomMap?: (
     seed: number,
     template: MapTemplateId,
@@ -258,7 +279,31 @@ class FallbackOverworldController implements OverworldControllerAdapter {
         defeated: false,
       })),
       activeEncounterId: null,
+      staticMapUrl: def.staticMapUrl,
+      fogOfWarEnabled: Boolean(def.fogOfWarEnabled),
+      exploredTiles: def.tiles.map((t) => `${t.col},${t.row}`),
+      zocTiles: [],
+      blockedFootprintTiles: [],
     };
+  }
+
+  public toggleFogOfWar(enabled?: boolean): boolean {
+    this.state.fogOfWarEnabled =
+      enabled !== undefined ? enabled : !this.state.fogOfWarEnabled;
+    this.emitStateChanged();
+    return this.state.fogOfWarEnabled;
+  }
+
+  public updatePOI(
+    poiId: string,
+    patch: Partial<OverworldPOIConfig>
+  ): boolean {
+    const poi = this.state.pois.find((p) => p.id === poiId);
+    if (!poi) return false;
+    Object.assign(poi, patch);
+    this.recomputeIncomes();
+    this.emitStateChanged();
+    return true;
   }
 
   public getSnapshot(): OverworldSnapshot {
@@ -685,6 +730,7 @@ export class UIManager {
   private inspectorEl!: HTMLElement;
   private toastEl!: HTMLDivElement;
   private toastTimer: number | null = null;
+  private boundOverworldKeyDown!: (e: KeyboardEvent) => void;
 
   private unsubscribers: Array<() => void> = [];
 
@@ -800,17 +846,44 @@ export class UIManager {
     });
 
     this.mapEditorUI = new MapEditorUI(config.hudContainer, {
+      getSnapshot: () => this.overworldAdapter.getSnapshot(),
       onPaintTerrain: (col, row, terrain) => {
         this.overworldAdapter.paintTileTerrain?.(col, row, terrain);
       },
+      onPaintTerrainBrush: (col, row, terrain, brushSize) => {
+        if (this.overworldAdapter.paintTerrainBrush) {
+          this.overworldAdapter.paintTerrainBrush(col, row, terrain, brushSize);
+        } else {
+          const minOff = brushSize === 3 ? -1 : 0;
+          const maxOff = brushSize === 2 ? 1 : brushSize === 3 ? 1 : 0;
+          for (let dr = minOff; dr <= maxOff; dr++) {
+            for (let dc = minOff; dc <= maxOff; dc++) {
+              this.overworldAdapter.paintTileTerrain?.(
+                col + dc,
+                row + dr,
+                terrain
+              );
+            }
+          }
+        }
+      },
       onPlacePOI: (poi) => {
         this.overworldAdapter.placeOrReplacePOI?.(poi);
+      },
+      onUpdatePOI: (poiId, patch) => {
+        return this.overworldAdapter.updatePOI?.(poiId, patch) ?? false;
       },
       onRemovePOI: (col, row) => {
         this.overworldAdapter.removePOIAt?.(col, row);
       },
       onMoveHeroStart: (col, row) => {
         this.overworldAdapter.setHeroPositionEditor?.(col, row);
+      },
+      onUndo: () => {
+        return this.overworldAdapter.undoEditorAction?.() ?? false;
+      },
+      onRedo: () => {
+        return this.overworldAdapter.redoEditorAction?.() ?? false;
       },
       onGenerateRandomMap: (seed, template, cols, rows) => {
         const gen = this.overworldAdapter.generateRandomMap?.(
@@ -820,6 +893,7 @@ export class UIManager {
           rows
         );
         if (gen) {
+          this.cfg.renderAdapter.centerCameraOnHero?.();
           this.overworldHUD.setChronicleMessage(
             `🎲 Generated "${gen.name}" (${gen.cols}×${gen.rows}, Seed #${seed}).`
           );
@@ -831,10 +905,11 @@ export class UIManager {
       },
       onResetDefaultMap: () => {
         this.overworldAdapter.resetToDefaultMap?.();
+        this.cfg.renderAdapter.centerCameraOnHero?.();
         this.overworldHUD.setChronicleMessage(
-          '🔄 Restored default Valley of Aethelgard campaign map.'
+          '🔄 Restored default Solaris / Valley of Aethelgard campaign map.'
         );
-        this.showToast('🔄 Restored default Valley of Aethelgard map.', 'info');
+        this.showToast('🔄 Restored default campaign map.', 'info');
       },
       onExportJSON: () => {
         return (
@@ -842,9 +917,23 @@ export class UIManager {
           (overworldDataJson as unknown as OverworldDefinition)
         );
       },
+      onImportJSON: (def) => {
+        this.overworldAdapter.loadCustomDefinition?.(def);
+        this.cfg.renderAdapter.centerCameraOnHero?.();
+        this.overworldHUD.render();
+      },
       onToggleEditorOverlay: (active) => {
         this.cfg.renderAdapter.setEditorOverlayActive?.(active);
+        if (!active) {
+          this.cfg.renderAdapter.setEditorGhostPreview?.(null);
+        }
         this.overworldHUD.render();
+      },
+      onSetPassabilityDebug: (enabled) => {
+        this.cfg.renderAdapter.setEditorPassabilityDebug?.(enabled);
+      },
+      onClearGhostPreview: () => {
+        this.cfg.renderAdapter.setEditorGhostPreview?.(null);
       },
       onStatusToast: (msg, tone) => this.showToast(msg, tone),
     });
@@ -864,6 +953,63 @@ export class UIManager {
         onOpenTownModal: () => this.openTownModal(),
         onEndDayTurn: () => this.handleEndDayTurn(),
         onEngageNearestEnemy: () => this.handleEngageNearestEnemy(),
+        onLoadScenario: (scenarioId) => {
+          if (this.overworldAdapter.loadScenario) {
+            this.overworldAdapter.loadScenario(scenarioId);
+            this.cfg.renderAdapter.centerCameraOnHero?.();
+            const snap = this.overworldAdapter.getSnapshot();
+            this.overworldHUD.setChronicleMessage(
+              `🗺️ Loaded scenario "${snap.name}" (${snap.cols}×${snap.rows}).`
+            );
+            this.overworldHUD.render(snap);
+            this.showToast(
+              `🗺️ Loaded ${snap.name} (${snap.cols}×${snap.rows})!`,
+              'success'
+            );
+            return;
+          }
+          if (scenarioId === 'valley_campaign') {
+            this.overworldAdapter.resetToDefaultMap?.();
+            this.cfg.renderAdapter.centerCameraOnHero?.();
+            this.overworldHUD.render();
+            this.showToast('🏰 Loaded Solaris Campaign!', 'info');
+          } else if (scenarioId === 'random_map') {
+            const randomSeed = Math.floor(100 + Math.random() * 9000);
+            this.overworldAdapter.generateRandomMap?.(
+              randomSeed,
+              'valley',
+              24,
+              24
+            );
+            this.cfg.renderAdapter.centerCameraOnHero?.();
+            this.overworldHUD.render();
+            this.showToast(
+              `🎲 Generated Random Region #${randomSeed}!`,
+              'success'
+            );
+          }
+        },
+        onToggleFogOfWar: () => {
+          const enabled = this.overworldAdapter.toggleFogOfWar?.();
+          this.overworldHUD.render();
+          if (enabled !== undefined) {
+            this.showToast(
+              enabled
+                ? '🌫️ Fog of War Shroud ENABLED.'
+                : '☀️ Fog of War Shroud DISABLED (Full Map Revealed).',
+              'info'
+            );
+          }
+        },
+        onCenterOnHero: () => {
+          this.cfg.renderAdapter.centerCameraOnHero?.();
+          this.overworldHUD.drawMinimapComposite();
+        },
+        getViewportNormalized: () =>
+          this.cfg.renderAdapter.getOverworldViewportNormalized?.() ?? null,
+        onPanMinimapNormalized: (normX, normY) => {
+          this.cfg.renderAdapter.panOverworldNormalized?.(normX, normY);
+        },
         onToggleMapEditor: () => {
           this.mapEditorUI.toggle();
           this.overworldHUD.render();
@@ -879,10 +1025,11 @@ export class UIManager {
           const gen = this.overworldAdapter.generateRandomMap?.(
             randomSeed,
             tpl,
-            12,
-            10
+            24,
+            24
           );
           if (gen) {
+            this.cfg.renderAdapter.centerCameraOnHero?.();
             this.overworldHUD.setChronicleMessage(
               `🎲 Procedurally generated "${gen.name}" (Seed #${randomSeed}).`
             );
@@ -895,6 +1042,15 @@ export class UIManager {
         isMapEditorOpen: () => this.mapEditorUI.isOpen(),
         onEditorBrushTile: (col, row, isDrag) =>
           this.mapEditorUI.applyBrushAt(col, row, isDrag),
+        onEditorHoverTile: (col, row) => {
+          if (col === null || row === null || !this.mapEditorUI.isOpen()) {
+            this.cfg.renderAdapter.setEditorGhostPreview?.(null);
+            return;
+          }
+          const snap = this.overworldAdapter.getSnapshot();
+          const preview = this.mapEditorUI.getGhostPreviewAt(col, row, snap);
+          this.cfg.renderAdapter.setEditorGhostPreview?.(preview);
+        },
         onSwitchToArena: () => {
           if (this.mapEditorUI.isOpen()) {
             this.mapEditorUI.close();
@@ -918,6 +1074,34 @@ export class UIManager {
           this.cfg.renderAdapter.projectHeroPosition?.() ?? null,
       }
     );
+
+    this.boundOverworldKeyDown = (e: KeyboardEvent) => {
+      if (this.gameMode !== 'OVERWORLD') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'SELECT' ||
+          target.tagName === 'TEXTAREA')
+      ) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === 't') {
+        e.preventDefault();
+        this.townModalUI.toggle();
+      } else if (key === 'e' && !this.townModalUI.isOpen()) {
+        e.preventDefault();
+        this.handleEndDayTurn();
+      } else if (key === 'm' && !this.townModalUI.isOpen()) {
+        e.preventDefault();
+        this.overworldHUD.triggerMarchCommand();
+      } else if (key === 'h' && !this.townModalUI.isOpen()) {
+        e.preventDefault();
+        this.cfg.renderAdapter.centerCameraOnHero?.();
+      }
+    };
+    window.addEventListener('keydown', this.boundOverworldKeyDown);
 
     this.bindEvents();
 
@@ -1210,6 +1394,9 @@ export class UIManager {
       }
     } else {
       this.townModalUI.close();
+      if (this.mapEditorUI.isOpen()) {
+        this.mapEditorUI.close();
+      }
     }
 
     this.topHudEl.classList.toggle('is-hidden', !isArena);
@@ -2022,6 +2209,7 @@ export class UIManager {
   }
 
   public destroy(): void {
+    window.removeEventListener('keydown', this.boundOverworldKeyDown);
     for (const unsub of this.unsubscribers) {
       unsub();
     }
@@ -2031,6 +2219,7 @@ export class UIManager {
     this.telemetryLogUI.destroy();
     this.overworldHUD.destroy();
     this.townModalUI.destroy();
+    this.mapEditorUI.destroy();
     this.topHudEl.remove();
     this.outcomeBannerEl.remove();
     this.inspectorEl.remove();

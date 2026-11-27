@@ -5,6 +5,7 @@ import unitsJson from './data/units.json';
 import artifactsJson from './data/artifacts.json';
 import arenaJson from './data/arenas.json';
 import overworldJson from './data/overworld.json';
+import brokenAllianceJson from './data/broken_alliance.json';
 
 import {
   ArenaDefinition,
@@ -37,6 +38,7 @@ const unitsData = unitsJson as unknown as UnitDefinition[];
 const artifactsData = artifactsJson as unknown as ArtifactDefinition[];
 const arenaData = arenaJson as unknown as ArenaDefinition;
 const overworldData = overworldJson as unknown as OverworldDefinition;
+const brokenAllianceData = brokenAllianceJson as unknown as OverworldDefinition;
 
 function bootstrap(): void {
   const canvas = document.getElementById('battle-canvas') as HTMLCanvasElement;
@@ -273,6 +275,28 @@ function bootstrap(): void {
       resetToDefaultMap: () => overworldManager.loadOverworld(overworldData),
       exportOverworldDefinition: () =>
         overworldManager.exportOverworldDefinition(),
+      loadScenario: (scenarioId) => {
+        if (scenarioId === 'broken_alliance') {
+          overworldManager.loadOverworld(brokenAllianceData);
+        } else if (scenarioId === 'random_map') {
+          overworldManager.generateRandomMap(
+            Math.floor(Math.random() * 1_000_000),
+            'valley',
+            24,
+            24
+          );
+        } else {
+          overworldManager.loadOverworld(overworldData);
+        }
+      },
+      toggleFogOfWar: (enabled?: boolean) =>
+        overworldManager.toggleFogOfWar(enabled),
+      paintTerrainBrush: (col, row, terrain, brushSize) =>
+        overworldManager.paintTerrainBrush(col, row, terrain, brushSize),
+      updatePOI: (poiId, patch) => overworldManager.updatePOI(poiId, patch),
+      undoEditorAction: () => overworldManager.undoEditorAction(),
+      redoEditorAction: () => overworldManager.redoEditorAction(),
+      loadCustomDefinition: (def) => overworldManager.loadOverworld(def),
     },
     renderAdapter: {
       raycastPointer: (clientX: number, clientY: number) =>
@@ -333,6 +357,18 @@ function bootstrap(): void {
       setEditorOverlayActive: (active: boolean) => {
         overworldRenderer.setEditorOverlayActive(active);
       },
+      getOverworldViewportNormalized: () =>
+        sceneManager.getOverworldViewportNormalized(),
+      panOverworldNormalized: (normX: number, normY: number) =>
+        sceneManager.panOverworldNormalized(normX, normY),
+      centerCameraOnHero: () => {
+        const heroW = overworldRenderer.getHeroWorldPosition();
+        sceneManager.panCameraToWorld(heroW.x, heroW.z, false);
+      },
+      setEditorGhostPreview: (preview) =>
+        overworldRenderer.setEditorGhostPreview(preview),
+      setEditorPassabilityDebug: (enabled: boolean) =>
+        overworldRenderer.setEditorPassabilityDebug(enabled),
     },
   });
 

@@ -731,8 +731,24 @@ export class UIManager {
   private toastEl!: HTMLDivElement;
   private toastTimer: number | null = null;
   private boundOverworldKeyDown!: (e: KeyboardEvent) => void;
+  private inputBlockedByFeedback = false;
 
   private unsubscribers: Array<() => void> = [];
+
+  public getSelectedUnitId(): string | null {
+    return this.selectedUnitId;
+  }
+
+  public getActiveSubModal(): 'town' | 'map_editor' | 'none' {
+    if (this.townModalUI?.isOpen()) return 'town';
+    if (this.mapEditorUI?.isOpen()) return 'map_editor';
+    return 'none';
+  }
+
+  public setFeedbackInputBlocked(blocked: boolean): void {
+    this.inputBlockedByFeedback = blocked;
+    this.refreshHUD();
+  }
 
   constructor(config: UIManagerConfig) {
     this.cfg = config;
@@ -808,7 +824,7 @@ export class UIManager {
           return ok;
         },
         raycastCanvas: (clientX, clientY) => {
-          if (this.gameMode !== 'ARENA') {
+          if (this.gameMode !== 'ARENA' || this.inputBlockedByFeedback) {
             return { hex: null, unitId: null };
           }
           const r = this.cfg.renderAdapter.raycastPointer(clientX, clientY);
@@ -945,7 +961,9 @@ export class UIManager {
       {
         getSnapshot: () => this.overworldAdapter.getSnapshot(),
         getIsActiveMode: () =>
-          this.gameMode === 'OVERWORLD' && !this.townModalUI.isOpen(),
+          this.gameMode === 'OVERWORLD' &&
+          !this.townModalUI.isOpen() &&
+          !this.inputBlockedByFeedback,
         getUnitDefinitions: () => this.cfg.units,
         getArtifactDefinitions: () => this.cfg.artifacts,
         onMoveHeroToTile: (col, row) => this.handleMoveHeroToTile(col, row),
@@ -1076,7 +1094,7 @@ export class UIManager {
     );
 
     this.boundOverworldKeyDown = (e: KeyboardEvent) => {
-      if (this.gameMode !== 'OVERWORLD') return;
+      if (this.gameMode !== 'OVERWORLD' || this.inputBlockedByFeedback) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&

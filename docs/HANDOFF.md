@@ -52,7 +52,15 @@ npm run dev
   - Supports painting terrain, placing/deleting POIs with automatic collision footprints, moving Hero start, copying JSON, and generating seeded maps across 3 templates (`valley`, `archipelago`, `citadel_war`) with live browser-side `GROUND32.TIL` canvas ground baking in `OverworldRenderer.ts`.
 - **Enhanced Overworld & Arena VFX**:
   - Animated multi-frame map monsters & fluttering ownership flags, ambient meadow fireflies & volcanic embers, Overworld reward burst rings, 3D Arena vertical energy pillars (`VFXManager.spawnEnergyPillar`), and floating 2D/3D combat text popups (`WorldBadgeOverlay.ts`).
-- **Automated Test Suite**: `25 / 25` unit tests passing (`tests/determinism.test.ts` + `tests/overworld.test.ts`).
+- **Automated Test Suite**: `27 / 27` unit tests passing (`tests/determinism.test.ts` + `tests/overworld.test.ts` + `tests/feedback.test.ts`).
+
+### Phase 5: In-Game Playtest Feedback & Autonomous Agent Triage System (`Press N`)
+- **Pause, Pre-Modal Screenshot & Exact State Restoration** (`src/feedback/FeedbackController.ts`, `src/feedback/FeedbackContextCollector.ts`):
+  - Pressing `N` (or clicking `📝 Feedback [N]`) synchronously captures a clean pre-modal WebGL PNG + diagnostic footer strip, snapshots & freezes `GameLoop` + camera/raycasting, and restores the exact prior pause/speed/control state on close or submit.
+  - Automatically attaches real-world ISO + timezone, in-game Day/Week/Phase/Tick, `gameVersion` + `gitCommit`, Hero/Map/Arena state, rolling FPS (`avgFps`, `minFps`, `p95FrameMs`), EventBus trace, and recent console/window errors.
+- **HoMM2 Stone & Gold Modal + Persistent Ticket Store & Auto-Triage** (`src/ui/FeedbackModalUI.ts`, `scripts/feedback-store.mjs`, `scripts/feedback-cli.mjs`, `vite.config.ts`, `.agents/skills/process-feedback/SKILL.md`):
+  - Quick `1`–`6` selectable feedback chips (`Something broke`, `Unclear what to do`, `Too hard`, `Too easy`, `Controls feel off`, `Performance issue`), optional note (`Ctrl+Enter` to submit), and in-modal `📋 Notes` status/resolution viewer.
+  - Saves atomic per-ticket JSON (`feedback/tickets/FB-YYYYMMDD-NNN.json`), screenshot (`feedback/screenshots/FB-YYYYMMDD-NNN.png`), and `feedback/INDEX.md`, then triggers Antigravity via `agentapi.bat` (with a 15s batch debouncer, single-flight coordinator lock, scope-level subagent conflict guard, and mandatory `tsc` + `vitest` verification gate before marking `resolved`).
 
 ### Phase 4: Official HoMM2 `.MP2` Scenarios (*Broken Alliance* `72×72`), Passability & Monster ZOC, Voronoi RMG, Panorama Town Screen & Classic UI
 - **Authentic `fheroes2` Passability & Monster Zone of Control** (`src/overworld/PassabilityEngine.ts`):

@@ -33,6 +33,9 @@ import { RecastNavigationStubAdapter } from './render/adapters/INavigationServic
 import { JoltPhysicsStubAdapter } from './render/adapters/IPhysicsService';
 
 import { UIManager } from './ui/UIManager';
+import { FeedbackContextCollector } from './feedback/FeedbackContextCollector';
+import { FeedbackController } from './feedback/FeedbackController';
+import { FeedbackModalUI } from './ui/FeedbackModalUI';
 
 const unitsData = unitsJson as unknown as UnitDefinition[];
 const artifactsData = artifactsJson as unknown as ArtifactDefinition[];
@@ -45,8 +48,10 @@ function bootstrap(): void {
   const badgeContainer = document.getElementById('badge-layer') as HTMLElement;
   const hudContainer = document.getElementById('hud-layer') as HTMLElement;
 
-  // 1. Core Event Bus & Seeded PRNG
+  // 1. Core Event Bus, Feedback Telemetry Collector & Seeded PRNG
   const eventBus = new EventBus();
+  const feedbackCollector = new FeedbackContextCollector(eventBus);
+  feedbackCollector.installGlobalErrorHooks();
   const prng = new PRNG(1337);
 
   // 2. Three.js Presentation & Service Adapters
@@ -123,6 +128,7 @@ function bootstrap(): void {
       }
     },
     (alpha: number, dtSec: number) => {
+      feedbackCollector.recordFrame(dtSec);
       hexGrid.update();
       unitVisuals.update(alpha, dtSec);
       overworldRenderer.update(dtSec);
@@ -374,6 +380,46 @@ function bootstrap(): void {
 
   applyVisualGameMode(initialGameMode);
 
+  // 7. In-Game Playtest Feedback System (Press N to pause, capture pre-modal screenshot + telemetry, and submit)
+  const feedbackController = new FeedbackController(
+    feedbackCollector,
+    {
+      getGameMode: () => uiManager!.getGameMode(),
+      getActiveSubModal: () => uiManager!.getActiveSubModal(),
+      getOverworldSnapshot: () => overworldManager.getSnapshot(),
+      getCameraViewport: () => sceneManager.getOverworldViewportNormalized(),
+      getCombatPhase: () => combatManager.getPhase(),
+      getCombatTick: () => combatManager.getTick(),
+      getCombatUnits: () => combatManager.getUnitSnapshots(),
+      getSelectedUnitId: () => uiManager!.getSelectedUnitId(),
+      getSpeedMultiplier: () => gameLoop.getSpeedMultiplier(),
+      getWasLoopPaused: () => gameLoop.isPaused(),
+      getRenderStats: () => ({
+        calls: sceneManager.renderer.info.render.calls,
+        triangles: sceneManager.renderer.info.render.triangles,
+        textures: sceneManager.renderer.info.memory.textures,
+      }),
+    },
+    {
+      isLoopPaused: () => gameLoop.isPaused(),
+      pauseLoop: () => gameLoop.pause(),
+      resumeLoop: () => gameLoop.resume(),
+      getSpeedMultiplier: () => gameLoop.getSpeedMultiplier(),
+      setSpeedMultiplier: (mult) => gameLoop.setSpeedMultiplier(mult),
+      getControlsEnabled: () => sceneManager.controls.enabled,
+      setControlsEnabled: (enabled) => {
+        sceneManager.controls.enabled = enabled;
+      },
+      renderSyncFrame: () => sceneManager.render(),
+      getCanvas: () => sceneManager.canvas,
+      onStatusToast: (msg, tone) => uiManager?.showToast(msg, tone),
+      onModalStateChanged: (isOpen) =>
+        uiManager?.setFeedbackInputBlocked(isOpen),
+    }
+  );
+  const feedbackModalUI = new FeedbackModalUI(hudContainer, feedbackController);
+  feedbackController.installHotkeysAndPolling();
+
   // Expose debug handle on window for automated verification & developer inspection
   (window as unknown as Record<string, unknown>).__HOMM_AUTOBATTLER__ = {
     combatManager,
@@ -385,6 +431,9 @@ function bootstrap(): void {
     overworldRenderer,
     vfxManager,
     uiManager,
+    feedbackController,
+    feedbackCollector,
+    feedbackModalUI,
     eventBus,
   };
 

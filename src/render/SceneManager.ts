@@ -513,7 +513,7 @@ export class SceneManager {
   }
 
   private stepOverworldNavigation(dtSec: number): void {
-    if (this.cameraMode !== 'OVERWORLD') return;
+    if (this.cameraMode !== 'OVERWORLD' || !this.controls.enabled) return;
 
     if (this.pressedKeys.size > 0 && !this.isTextInputFocused()) {
       let moveX = 0;

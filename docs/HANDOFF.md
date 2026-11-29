@@ -1,6 +1,6 @@
 # Project Handoff & Status (`homm-autochess`)
 
-> **Last Updated**: 2026-11-27  
+> **Last Updated**: 2026-11-29  
 > **Repository**: `https://github.com/hrolf-ai/homm-autochess.git` (`main`)  
 > **Stack**: Three.js (`^0.170.0`) + TypeScript + Vite + Vitest
 
@@ -52,13 +52,23 @@ npm run dev
   - Supports painting terrain, placing/deleting POIs with automatic collision footprints, moving Hero start, copying JSON, and generating seeded maps across 3 templates (`valley`, `archipelago`, `citadel_war`) with live browser-side `GROUND32.TIL` canvas ground baking in `OverworldRenderer.ts`.
 - **Enhanced Overworld & Arena VFX**:
   - Animated multi-frame map monsters & fluttering ownership flags, ambient meadow fireflies & volcanic embers, Overworld reward burst rings, 3D Arena vertical energy pillars (`VFXManager.spawnEnergyPillar`), and floating 2D/3D combat text popups (`WorldBadgeOverlay.ts`).
-- **Automated Test Suite**: `19 / 19` unit tests passing (`tests/determinism.test.ts` + `tests/overworld.test.ts`).
+- **Automated Test Suite**: `25 / 25` unit tests passing (`tests/determinism.test.ts` + `tests/overworld.test.ts`).
+
+### Phase 4: Official HoMM2 `.MP2` Scenarios (*Broken Alliance* `72×72`), Passability & Monster ZOC, Voronoi RMG, Panorama Town Screen & Classic UI
+- **Authentic `fheroes2` Passability & Monster Zone of Control** (`src/overworld/PassabilityEngine.ts`):
+  - 8-bit compass directional gates (`DIRECTION_BOTTOM_GATE = 0x7C` blocking northern roof entry on Castles, Mines, Dwellings, Windmills & Observatories), Tall-Object Diagonal Corner Guard, `isStayFrontPOI` adjacent pickups (Treasure Chests, Campfires, Resource Caches), and 8-neighbor Monster Zone of Control (`computeMonsterZOC`) that routes peaceful paths around ZOC and triggers immediate combat upon ZOC entry.
+- **Official *Broken Alliance* (`72×72`) Scenario + Fog of War Toggle**:
+  - `scripts/extract-phase4-homm2.mjs` extracts `public/assets/homm2/maps/broken_alliance_static.png` (`2304×2304`), `src/data/broken_alliance.json` (`360` interactive POIs), `atlases/ground32.png` (`432` tiles), `atlases/roads.png`, `72` 9-frame Hero gallop sprites, 6-frame `MINIMON.ICN` monsters, spinning `windmill_0..3.png`, crackling `campfire_0..3.png`, and `observatory.png`.
+  - 1-click **Fog of War (`Shroud`)** toggle (`#btn-toggle-fow`) with Hero/Town scouting reveal and 14-tile Redwood Observatory wide reveal.
+- **Voronoi Region-Graph RMG (`12×10`..`36×36`) & Full HoMM2 Map Editor** (`src/overworld/MapGenerator.ts`, `src/ui/MapEditorUI.ts`):
+  - Multi-biome Voronoi regions separated by mountain/river barriers with Monster-ZOC-guarded Chokepoint Passes, `1×1`–`3×3` drag brushes across 12 biomes, categorized stamps with live emerald/crimson `EditorGhostPreview`, Passability & ZOC debug grid, live POI property inspector, Undo/Redo stack, and `localStorage` + `.json` Save/Load.
+- **Classic HoMM2 Stone & Gold UI + Live Minimap Radar + `640×256` Knight Castle Panorama** (`src/ui/OverworldHUD.ts`, `src/ui/TownModalUI.ts`, `src/render/SceneManager.ts`, `src/render/OverworldRenderer.ts`):
+  - Scrollable `72×72` camera (`WASD`/Arrow panning, Right/Middle-drag pan, `H` center on Hero) synced with a clickable/draggable `196×196` `KINGDOM RADAR` minimap, animated `SUNMOON.ICN` calendar dial, and interactive `640×256` Knight Castle hillside panorama (`TOWNBKG0.ICN` + `TWNK*` building layers & ghost blueprints).
 
 ---
 
 ## 3. Potential Next Steps / Backlog
-1. **Fog of War (`Shroud`) & Scouting Radius**: Classic HoMM2 unexplored black shroud revealed by Hero scouting radius and Watchtowers/Observatories.
+1. **In-Game Playtest Feedback & Autonomous Agent Triage System (`Press N`)**: Instant pause + pre-modal screenshot + rich Overworld/Arena telemetry capture persisted to `feedback/` with automatic `agentapi` / subagent triage & verified resolution tracking.
 2. **Multiple Heroes & AI Enemy Hero Roaming on Overworld**: Enemy AI hero marching on End Day turns, capturing mines, or besieging Haven Citadel.
 3. **Additional Factions & Unit Tiers**: Necromancer / Warlock / Sorceress town screens, new creature tiers, and 3D Arena rigs/sprites.
 4. **Hero Spellbook & Primary Skills (`Attack`, `Defense`, `Spell Power`, `Knowledge`)**: Hero primary stats scaling stack damage/toughness in the Arena + active Hero spells during combat.
-5. **Save / Load Campaign & Custom Maps (`localStorage` + file download/upload)**: Save campaign progress and custom Map Editor creations to slots.

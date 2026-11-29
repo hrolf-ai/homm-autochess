@@ -7,6 +7,23 @@ import {
   OverworldTerrainType,
   OverworldTileConfig,
 } from '../types/contracts';
+import {
+  computeAutoTileIndices,
+  FHEROES2_DIR,
+  GroundId,
+  ROAD_DIR,
+  roadMask8ToCardinal4,
+  setTerrainBoundaries,
+} from './AutoTiler';
+
+export {
+  computeAutoTileIndices,
+  FHEROES2_DIR,
+  GroundId,
+  ROAD_DIR,
+  roadMask8ToCardinal4,
+  setTerrainBoundaries,
+};
 
 export type MapTemplateId = 'valley' | 'archipelago' | 'citadel_war';
 
@@ -114,20 +131,16 @@ export function getPOIFootprintOffsets(
 
 /**
  * Computes the set of "col,row" keys blocked by multi-tile building walls/roofs across the map.
- * Never blocks a tile that is explicitly a 'road', 'citadel', Hero position, or another POI's entrance tile.
+ * Solid building footprints remain impassable even if painted over 'road' or 'citadel',
+ * skipping ONLY if `entranceKeys.has(key)` (another POI's (0, 0) gate or Hero position).
  */
 export function computeBuildingCollisionSet(
   cols: number,
   rows: number,
-  tiles: Map<string, OverworldTileConfig> | OverworldTileConfig[],
+  _tiles: Map<string, OverworldTileConfig> | OverworldTileConfig[],
   pois: Iterable<OverworldPOIConfig | OverworldPOISnapshot>,
   heroCoord?: { col: number; row: number }
 ): Set<string> {
-  const tileMap =
-    tiles instanceof Map
-      ? tiles
-      : new Map(tiles.map((t) => [`${t.col},${t.row}`, t]));
-
   const poiList = Array.from(pois);
   const entranceKeys = new Set<string>();
   for (const p of poiList) {
@@ -157,10 +170,6 @@ export function computeBuildingCollisionSet(
       if (c < 0 || c >= cols || r < 0 || r >= rows) continue;
       const key = `${c},${r}`;
       if (entranceKeys.has(key)) continue;
-      const tile = tileMap.get(key);
-      if (tile && (tile.terrain === 'road' || tile.terrain === 'citadel')) {
-        continue;
-      }
       blocked.add(key);
     }
   }
@@ -168,133 +177,179 @@ export function computeBuildingCollisionSet(
   return blocked;
 }
 
-function tileCoordHash(col: number, row: number): number {
-  const n = Math.imul(col + 11, 73856093) ^ Math.imul(row + 17, 19349663);
-  return (n >>> 0) % 10007;
+interface RoadProtectionSets {
+  /** Solid building walls/roofs + northern (col, row - 1) roof guards that roads MUST NEVER cross. */
+  noRoadKeys: Set<string>;
+  /** Action tiles & Stay-Front pickups that mid-route roads should detour around unless start/goal. */
+  avoidTransitKeys: Set<string>;
 }
 
-function pickGroundTilIndexForBiome(
-  biome: OverworldTerrainType,
-  hash: number
-): number {
-  switch (biome) {
-    case 'water':
-      return 16 + (hash % 4); // 16..19
-    case 'snow':
-      return 130 + (hash % 6); // 130..135
-    case 'swamp':
-      return 184 + (hash % 6); // 184..189
-    case 'corrupted':
-      return 246 + (hash % 6); // 246..251
-    case 'desert':
-      return 300 + (hash % 6); // 300..305
-    case 'dirt':
-      return 337 + (hash % 6); // 337..342
-    case 'beach':
-      return 415 + (hash % 6); // 415..420
-    case 'grass':
-    case 'forest':
-    case 'road':
-    case 'citadel':
-    case 'mountain':
-    default:
-      return 68 + (hash % 8); // 68..75
+function buildRoadProtectionSets(
+  cols: number,
+  rows: number,
+  pois: readonly OverworldPOIConfig[],
+  heroStart?: { col: number; row: number }
+): RoadProtectionSets {
+  const footprintBlocked = computeBuildingCollisionSet(
+    cols,
+    rows,
+    [],
+    pois,
+    heroStart
+  );
+  const noRoadKeys = new Set<string>(footprintBlocked);
+  const avoidTransitKeys = new Set<string>();
+
+  for (const p of pois) {
+    const pKey = `${p.col},${p.row}`;
+    if (p.type !== 'enemy_army' || p.enemyDifficulty === 'Boss') {
+      avoidTransitKeys.add(pKey);
+      // Never carve a road across the northern roof (poi.col, poi.row - 1) of any structure POI
+      if (p.type !== 'treasure_chest' && !p.isStayFront && p.row - 1 >= 0) {
+        noRoadKeys.add(`${p.col},${p.row - 1}`);
+      }
+    }
   }
+
+  return { noRoadKeys, avoidTransitKeys };
 }
 
 /**
- * Deterministic HoMM2 GROUND32.TIL (`tilIndex`) and ROAD.ICN (`roadIndex`) auto-tiler.
- * Assigns authentic interior GROUND32.TIL indices per biome and 4-bit cardinal
- * road connectivity bitmasks (`N=1 | E=2 | S=4 | W=8`) on road/citadel tiles.
+ * Routes a strictly 4-way orthogonal (N/E/S/W) cobblestone road from (c0, r0) to (c1, r1)
+ * via Dijkstra/A*, respecting building footprints, northern roofs, and optional Voronoi border walls.
  */
-export function computeAutoTileIndices(
+function carveOrthogonalRoad(
+  grid: Map<string, OverworldTileConfig>,
   cols: number,
   rows: number,
-  tiles: Map<string, OverworldTileConfig> | OverworldTileConfig[]
-): OverworldTileConfig[] {
-  const tileMap =
-    tiles instanceof Map
-      ? tiles
-      : new Map(tiles.map((t) => [`${t.col},${t.row}`, t]));
-
-  const isRoadAt = (c: number, r: number): boolean => {
-    if (c < 0 || c >= cols || r < 0 || r >= rows) return false;
-    const t = tileMap.get(`${c},${r}`);
-    return t?.terrain === 'road' || t?.terrain === 'citadel';
-  };
-
-  const inferUnderlyingBiome = (
-    c: number,
-    r: number
-  ): OverworldTerrainType => {
-    const counts = new Map<OverworldTerrainType, number>();
-    const dirs = [
-      [0, -1],
-      [1, 0],
-      [0, 1],
-      [-1, 0],
-      [1, -1],
-      [1, 1],
-      [-1, 1],
-      [-1, -1],
-    ];
-    for (const [dc, dr] of dirs) {
-      const nt = tileMap.get(`${c + dc},${r + dr}`)?.terrain;
-      if (
-        nt &&
-        nt !== 'road' &&
-        nt !== 'citadel' &&
-        nt !== 'mountain' &&
-        nt !== 'water' &&
-        nt !== 'forest'
-      ) {
-        counts.set(nt, (counts.get(nt) ?? 0) + 1);
-      }
-    }
-    let best: OverworldTerrainType = 'grass';
-    let bestCount = 0;
-    for (const [biome, cnt] of counts.entries()) {
-      if (cnt > bestCount) {
-        bestCount = cnt;
-        best = biome;
-      }
-    }
-    return best;
-  };
-
-  const result: OverworldTileConfig[] = [];
-  for (const tile of tileMap.values()) {
-    const { col, row, terrain } = tile;
-    const h = tileCoordHash(col, row);
-
-    let groundBiome: OverworldTerrainType = terrain;
-    if (
-      terrain === 'road' ||
-      terrain === 'citadel' ||
-      terrain === 'mountain' ||
-      terrain === 'forest'
-    ) {
-      groundBiome = inferUnderlyingBiome(col, row);
-    }
-
-    tile.tilIndex = pickGroundTilIndexForBiome(groundBiome, h);
-    tile.flipX = (h & 1) === 1 && terrain !== 'water';
-    tile.flipY = (h & 2) === 2 && terrain !== 'water';
-
-    if (terrain === 'road' || terrain === 'citadel') {
-      const n = isRoadAt(col, row - 1) ? 1 : 0;
-      const e = isRoadAt(col + 1, row) ? 2 : 0;
-      const s = isRoadAt(col, row + 1) ? 4 : 0;
-      const w = isRoadAt(col - 1, row) ? 8 : 0;
-      tile.roadIndex = n | e | s | w;
-    } else {
-      tile.roadIndex = undefined;
-    }
-
-    result.push(tile);
+  setTile: (col: number, row: number, terrain: OverworldTerrainType) => void,
+  c0: number,
+  r0: number,
+  c1: number,
+  r1: number,
+  protection: RoadProtectionSets,
+  borderTileSet?: Set<string>,
+  passOpenKeys?: Set<string>
+): void {
+  if (
+    c0 < 0 ||
+    c0 >= cols ||
+    r0 < 0 ||
+    r0 >= rows ||
+    c1 < 0 ||
+    c1 >= cols ||
+    r1 < 0 ||
+    r1 >= rows
+  ) {
+    return;
   }
 
-  return result;
+  const startKey = `${c0},${r0}`;
+  const goalKey = `${c1},${r1}`;
+  const gMap = new Map<string, number>([[startKey, 0]]);
+  const parent = new Map<string, { col: number; row: number; key: string }>();
+  const open: Array<{ col: number; row: number; key: string; f: number }> = [
+    {
+      col: c0,
+      row: r0,
+      key: startKey,
+      f: Math.abs(c1 - c0) + Math.abs(r1 - r0),
+    },
+  ];
+  const closed = new Set<string>();
+  const cardinals: ReadonlyArray<readonly [number, number]> = [
+    [0, -1],
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+  ];
+
+  while (open.length > 0) {
+    open.sort((a, b) => a.f - b.f);
+    const cur = open.shift()!;
+    if (cur.key === goalKey) break;
+    if (closed.has(cur.key)) continue;
+    closed.add(cur.key);
+
+    for (const [dc, dr] of cardinals) {
+      const nc = cur.col + dc;
+      const nr = cur.row + dr;
+      if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
+      const nKey = `${nc},${nr}`;
+      if (closed.has(nKey)) continue;
+
+      if (
+        protection.noRoadKeys.has(nKey) &&
+        nKey !== startKey &&
+        nKey !== goalKey
+      ) {
+        continue;
+      }
+
+      const existing = grid.get(nKey);
+      let stepCost = 2;
+      if (existing?.terrain === 'road' || existing?.terrain === 'citadel') {
+        stepCost = 0.85;
+      } else if (
+        borderTileSet &&
+        borderTileSet.has(nKey) &&
+        !(passOpenKeys && passOpenKeys.has(nKey))
+      ) {
+        stepCost = 800; // Strongly avoid breaching Voronoi barrier walls
+      } else if (!existing?.passable) {
+        stepCost = 14;
+      }
+
+      if (
+        nc === 0 ||
+        nc === cols - 1 ||
+        nr === 0 ||
+        nr === rows - 1
+      ) {
+        stepCost += 4;
+      }
+
+      if (
+        protection.avoidTransitKeys.has(nKey) &&
+        nKey !== startKey &&
+        nKey !== goalKey
+      ) {
+        stepCost += 120;
+      }
+
+      const nextG = (gMap.get(cur.key) ?? 0) + stepCost;
+      if (nextG < (gMap.get(nKey) ?? Infinity)) {
+        gMap.set(nKey, nextG);
+        parent.set(nKey, { col: cur.col, row: cur.row, key: cur.key });
+        open.push({
+          col: nc,
+          row: nr,
+          key: nKey,
+          f: nextG + Math.abs(c1 - nc) + Math.abs(r1 - nr),
+        });
+      }
+    }
+  }
+
+  if (!gMap.has(goalKey)) {
+    return;
+  }
+
+  let traceKey: string | undefined = goalKey;
+  while (traceKey) {
+    const comma = traceKey.indexOf(',');
+    const tc = Number(traceKey.slice(0, comma));
+    const tr = Number(traceKey.slice(comma + 1));
+    const curTile = grid.get(traceKey);
+    if (
+      curTile?.terrain !== 'citadel' &&
+      !protection.noRoadKeys.has(traceKey)
+    ) {
+      setTile(tc, tr, 'road');
+    }
+    if (traceKey === startKey) break;
+    traceKey = parent.get(traceKey)?.key;
+  }
 }
 
 function resolveStrengthMultiplier(
@@ -812,86 +867,6 @@ function generateVoronoiRegionalOverworld(
     reserveArea(passCol, passRow, 2);
   }
 
-  // Helper: route a cobblestone road from (c0, r0) to (c1, r1) via Dijkstra/A*
-  // respecting borderTileSet so roads NEVER punch unguarded holes through Voronoi barriers!
-  const carveSmartRoad = (
-    c0: number,
-    r0: number,
-    c1: number,
-    r1: number
-  ): void => {
-    const startKey = `${c0},${r0}`;
-    const goalKey = `${c1},${r1}`;
-    const gMap = new Map<string, number>([[startKey, 0]]);
-    const parent = new Map<string, { col: number; row: number; key: string }>();
-    const open: Array<{ col: number; row: number; key: string; f: number }> = [
-      {
-        col: c0,
-        row: r0,
-        key: startKey,
-        f: Math.abs(c1 - c0) + Math.abs(r1 - r0),
-      },
-    ];
-    const closed = new Set<string>();
-    const cardinals = [
-      [0, -1],
-      [1, 0],
-      [0, 1],
-      [-1, 0],
-    ];
-
-    while (open.length > 0) {
-      open.sort((a, b) => a.f - b.f);
-      const cur = open.shift()!;
-      if (cur.key === goalKey) break;
-      if (closed.has(cur.key)) continue;
-      closed.add(cur.key);
-
-      for (const [dc, dr] of cardinals) {
-        const nc = cur.col + dc;
-        const nr = cur.row + dr;
-        if (nc < 1 || nc >= cols - 1 || nr < 1 || nr >= rows - 1) continue;
-        const nKey = `${nc},${nr}`;
-        if (closed.has(nKey)) continue;
-
-        const existing = grid.get(nKey);
-        let stepCost = 2;
-        if (existing?.terrain === 'road' || existing?.terrain === 'citadel') {
-          stepCost = 0.8;
-        } else if (borderTileSet.has(nKey) && !passOpenKeys.has(nKey)) {
-          stepCost = 800; // Strongly avoid breaching Voronoi barrier walls
-        } else if (!existing?.passable) {
-          stepCost = 14;
-        }
-
-        const nextG = (gMap.get(cur.key) ?? 0) + stepCost;
-        if (nextG < (gMap.get(nKey) ?? Infinity)) {
-          gMap.set(nKey, nextG);
-          parent.set(nKey, { col: cur.col, row: cur.row, key: cur.key });
-          open.push({
-            col: nc,
-            row: nr,
-            key: nKey,
-            f: nextG + Math.abs(c1 - nc) + Math.abs(r1 - nr),
-          });
-        }
-      }
-    }
-
-    let traceKey: string | undefined = goalKey;
-    while (traceKey) {
-      const comma = traceKey.indexOf(',');
-      const tc = Number(traceKey.slice(0, comma));
-      const tr = Number(traceKey.slice(comma + 1));
-      const curTile = grid.get(traceKey);
-      if (curTile?.terrain !== 'citadel') {
-        setTile(tc, tr, 'road');
-      }
-      if (traceKey === startKey) break;
-      traceKey = parent.get(traceKey)?.key;
-    }
-  };
-
   // Helper: pick an unreserved interior tile belonging to regionId
   const pickTileInRegion = (
     regionId: number,
@@ -904,8 +879,13 @@ function generateVoronoiRegionalOverworld(
         if (regionGrid[r][c] !== regionId) continue;
         const key = `${c},${r}`;
         if (borderTileSet.has(key) || reserved.has(key)) continue;
-        // Ensure southern gate approach (c, r+1) is also in-bounds & not a border wall
-        if (borderTileSet.has(`${c},${r + 1}`)) continue;
+        // Ensure southern gate approach (c, r+1) is also in-bounds, unreserved & not a border wall
+        if (
+          borderTileSet.has(`${c},${r + 1}`) ||
+          reserved.has(`${c},${r + 1}`)
+        ) {
+          continue;
+        }
         const dist = Math.hypot(c - reg.hubCol, r - reg.hubRow);
         candidates.push({ col: c, row: r, dist });
       }
@@ -920,12 +900,16 @@ function generateVoronoiRegionalOverworld(
       return { col: chosen.col, row: chosen.row };
     }
 
-    const fb = { col: reg.hubCol, row: reg.hubRow };
+    const fb = { col: reg.hubCol, row: Math.min(rows - 3, Math.max(2, reg.hubRow)) };
     reserveArea(fb.col, fb.row, minClearRadius);
     return fb;
   };
 
   const pois: OverworldPOIConfig[] = [];
+  const regionalStructureSpurs: Array<{
+    regionId: number;
+    poi: OverworldPOIConfig;
+  }> = [];
 
   // 5. Populate Region 0: Player Starting Haven Region (100% Unguarded Core Economy)
   const havenReg = regions[0];
@@ -935,7 +919,7 @@ function generateVoronoiRegionalOverworld(
   };
   reserveArea(townCoord.col, townCoord.row, 2);
 
-  // Clear Haven Citadel 5x3 plaza and start Hero directly south of gate
+  // Clear Haven Citadel 5x4 plaza and start Hero directly south of gate
   for (let dr = -1; dr <= 2; dr++) {
     for (let dc = -2; dc <= 2; dc++) {
       const c = townCoord.col + dc;
@@ -964,7 +948,7 @@ function generateVoronoiRegionalOverworld(
   });
 
   const havenGoldCoord = pickTileInRegion(0, 2);
-  pois.push({
+  const havenGoldPoi: OverworldPOIConfig = {
     id: 'mine_gold_west',
     name: 'Sunstone Gold Mine',
     type: 'mine_gold',
@@ -974,17 +958,12 @@ function generateVoronoiRegionalOverworld(
       'Unguarded royal auric veins yielding +500 Gold per day once flagged.',
     icon: '⛏️',
     dailyGoldIncome: 500,
-  });
-  carveSmartRoad(
-    heroStart.col,
-    heroStart.row,
-    havenGoldCoord.col,
-    Math.min(rows - 2, havenGoldCoord.row + 1)
-  );
-  setTile(havenGoldCoord.col, havenGoldCoord.row, 'road');
+  };
+  pois.push(havenGoldPoi);
+  regionalStructureSpurs.push({ regionId: 0, poi: havenGoldPoi });
 
   const havenCrystalCoord = pickTileInRegion(0, 2);
-  pois.push({
+  const havenCrystalPoi: OverworldPOIConfig = {
     id: 'mine_crystal_haven',
     name: 'Starlight Ore & Crystal Mine',
     type: 'mine_crystal',
@@ -994,17 +973,12 @@ function generateVoronoiRegionalOverworld(
       'Homeland crystal seam yielding +2 Crystals per day once flagged.',
     icon: '💎',
     dailyCrystalIncome: 2,
-  });
-  carveSmartRoad(
-    heroStart.col,
-    heroStart.row,
-    havenCrystalCoord.col,
-    Math.min(rows - 2, havenCrystalCoord.row + 1)
-  );
-  setTile(havenCrystalCoord.col, havenCrystalCoord.row, 'road');
+  };
+  pois.push(havenCrystalPoi);
+  regionalStructureSpurs.push({ regionId: 0, poi: havenCrystalPoi });
 
   const havenDwellingCoord = pickTileInRegion(0, 2);
-  pois.push({
+  const havenDwellingPoi: OverworldPOIConfig = {
     id: 'dwelling_outpost_pike',
     name: 'Halberdier Watchtower',
     type: 'dwelling',
@@ -1016,14 +990,9 @@ function generateVoronoiRegionalOverworld(
     dwellingUnitDefId: 'royal_pikeman',
     dwellingFreeRecruits: 4,
     dwellingBonusGrowth: 3,
-  });
-  carveSmartRoad(
-    heroStart.col,
-    heroStart.row,
-    havenDwellingCoord.col,
-    Math.min(rows - 2, havenDwellingCoord.row + 1)
-  );
-  setTile(havenDwellingCoord.col, havenDwellingCoord.row, 'road');
+  };
+  pois.push(havenDwellingPoi);
+  regionalStructureSpurs.push({ regionId: 0, poi: havenDwellingPoi });
 
   const havenCampfireCoord = pickTileInRegion(0, 1);
   pois.push({
@@ -1040,7 +1009,7 @@ function generateVoronoiRegionalOverworld(
     chestXpReward: 45,
   });
 
-  // 6. Connect Regional Hubs through Chokepoint Passes & Place Gatekeeper Monsters
+  // 6. Place Chokepoint Pass Gatekeeper Monsters
   const normalMonsterKeys: Array<
     NonNullable<OverworldPOIConfig['monsterSpriteKey']>
   > = ['pikeman', 'archer', 'raider'];
@@ -1050,15 +1019,6 @@ function generateVoronoiRegionalOverworld(
 
   for (let i = 0; i < selectedEdges.length; i++) {
     const edge = selectedEdges[i];
-    const fromHub =
-      edge.rA === 0
-        ? heroStart
-        : { col: regions[edge.rA].hubCol, row: regions[edge.rA].hubRow };
-    const toHub = { col: regions[edge.rB].hubCol, row: regions[edge.rB].hubRow };
-
-    carveSmartRoad(fromHub.col, fromHub.row, edge.passCol, edge.passRow);
-    carveSmartRoad(edge.passCol, edge.passRow, toHub.col, toHub.row);
-
     const isDeepPass =
       edge.depth >= 2 ||
       regions[edge.rB].role === 'contested_treasure' ||
@@ -1107,13 +1067,14 @@ function generateVoronoiRegionalOverworld(
   // 7. Populate Neutral Expansion, Contested Treasure, and Boss Stronghold Regions
   let expansionIdx = 0;
   let contestedIdx = 0;
+  let bossGateHub: { col: number; row: number } | null = null;
 
   for (const reg of regions) {
     if (reg.role === 'haven_start') continue;
 
     if (reg.role === 'neutral_expansion') {
       const windmillCoord = pickTileInRegion(reg.id, 2);
-      pois.push({
+      const windmillPoi: OverworldPOIConfig = {
         id: `windmill_reg_${reg.id}`,
         name: `${reg.name} Windmill`,
         type: 'mine_crystal',
@@ -1124,17 +1085,13 @@ function generateVoronoiRegionalOverworld(
         icon: '⚙️',
         spriteVariant: 'windmill',
         dailyCrystalIncome: 2,
-      });
-      carveSmartRoad(
-        reg.hubCol,
-        reg.hubRow,
-        windmillCoord.col,
-        Math.min(rows - 2, windmillCoord.row + 1)
-      );
+      };
+      pois.push(windmillPoi);
+      regionalStructureSpurs.push({ regionId: reg.id, poi: windmillPoi });
 
       if (expansionIdx === 0) {
         const obsCoord = pickTileInRegion(reg.id, 2);
-        pois.push({
+        const obsPoi: OverworldPOIConfig = {
           id: `observatory_reg_${reg.id}`,
           name: 'Redwood Observatory',
           type: 'shrine_artifact',
@@ -1146,20 +1103,16 @@ function generateVoronoiRegionalOverworld(
           spriteVariant: 'observatory',
           scoutRadius: 14,
           artifactId: 'vampiric_banner',
-        });
-        carveSmartRoad(
-          reg.hubCol,
-          reg.hubRow,
-          obsCoord.col,
-          Math.min(rows - 2, obsCoord.row + 1)
-        );
+        };
+        pois.push(obsPoi);
+        regionalStructureSpurs.push({ regionId: reg.id, poi: obsPoi });
       } else {
         const relicId =
           expansionIdx % 2 === 1 ? 'aegis_of_thorns' : 'cinderblade';
         const relicVariant =
           expansionIdx % 2 === 1 ? 'relic_aegis' : 'relic_cinderblade';
         const shrineCoord = pickTileInRegion(reg.id, 2);
-        pois.push({
+        const shrinePoi: OverworldPOIConfig = {
           id: `shrine_reg_${reg.id}`,
           name: `Shrine of ${reg.name}`,
           type: 'shrine_artifact',
@@ -1169,13 +1122,15 @@ function generateVoronoiRegionalOverworld(
           icon: '⛩️',
           spriteVariant: relicVariant,
           artifactId: relicId,
-        });
+        };
+        pois.push(shrinePoi);
+        regionalStructureSpurs.push({ regionId: reg.id, poi: shrinePoi });
       }
 
       const dwUnit =
         expansionIdx % 2 === 0 ? 'elven_longbow' : 'sun_cleric';
       const dwCoord = pickTileInRegion(reg.id, 2);
-      pois.push({
+      const dwPoi: OverworldPOIConfig = {
         id: `dwelling_reg_${reg.id}`,
         name:
           dwUnit === 'elven_longbow'
@@ -1189,13 +1144,9 @@ function generateVoronoiRegionalOverworld(
         dwellingUnitDefId: dwUnit,
         dwellingFreeRecruits: 4,
         dwellingBonusGrowth: 2,
-      });
-      carveSmartRoad(
-        reg.hubCol,
-        reg.hubRow,
-        dwCoord.col,
-        Math.min(rows - 2, dwCoord.row + 1)
-      );
+      };
+      pois.push(dwPoi);
+      regionalStructureSpurs.push({ regionId: reg.id, poi: dwPoi });
 
       // Resource piles scaled by resourceDensity
       const pileCount = Math.max(1, Math.round(2 * resourceMult));
@@ -1228,7 +1179,7 @@ function generateVoronoiRegionalOverworld(
       expansionIdx++;
     } else if (reg.role === 'contested_treasure') {
       const goldCoord = pickTileInRegion(reg.id, 2);
-      pois.push({
+      const goldPoi: OverworldPOIConfig = {
         id: `mine_gold_contested_${reg.id}`,
         name: 'Highland Auric Deepmine',
         type: 'mine_gold',
@@ -1237,16 +1188,12 @@ function generateVoronoiRegionalOverworld(
         description: 'Rich contested gold mine yielding +600 Gold/day.',
         icon: '⛏️',
         dailyGoldIncome: 600,
-      });
-      carveSmartRoad(
-        reg.hubCol,
-        reg.hubRow,
-        goldCoord.col,
-        Math.min(rows - 2, goldCoord.row + 1)
-      );
+      };
+      pois.push(goldPoi);
+      regionalStructureSpurs.push({ regionId: reg.id, poi: goldPoi });
 
       const shadowDwCoord = pickTileInRegion(reg.id, 2);
-      pois.push({
+      const shadowDwPoi: OverworldPOIConfig = {
         id: `dwelling_shadow_${reg.id}`,
         name: 'Shadow Guild Outpost',
         type: 'dwelling',
@@ -1258,10 +1205,12 @@ function generateVoronoiRegionalOverworld(
         dwellingUnitDefId: 'shadow_stalker',
         dwellingFreeRecruits: 3,
         dwellingBonusGrowth: 2,
-      });
+      };
+      pois.push(shadowDwPoi);
+      regionalStructureSpurs.push({ regionId: reg.id, poi: shadowDwPoi });
 
       const altarCoord = pickTileInRegion(reg.id, 2);
-      pois.push({
+      const altarPoi: OverworldPOIConfig = {
         id: `shrine_soul_${reg.id}`,
         name: 'Altar of the Soul Harvester',
         type: 'shrine_artifact',
@@ -1272,7 +1221,9 @@ function generateVoronoiRegionalOverworld(
         icon: '💀',
         spriteVariant: 'relic_soul_harvester',
         artifactId: 'soul_harvester',
-      });
+      };
+      pois.push(altarPoi);
+      regionalStructureSpurs.push({ regionId: reg.id, poi: altarPoi });
 
       const pocketGuardCoord = pickTileInRegion(reg.id, 2);
       pois.push({
@@ -1319,10 +1270,11 @@ function generateVoronoiRegionalOverworld(
         col: Math.max(4, Math.min(cols - 4, reg.hubCol)),
         row: Math.max(4, Math.min(rows - 4, reg.hubRow)),
       };
-      setTile(bossCoord.col, bossCoord.row, 'corrupted');
-      if (bossCoord.row + 1 < rows - 1) {
-        setTile(bossCoord.col, bossCoord.row + 1, 'road');
-      }
+      reserveArea(bossCoord.col, bossCoord.row, 2);
+      setTile(bossCoord.col, bossCoord.row, 'road');
+      const bossSouthRow = Math.min(rows - 2, bossCoord.row + 1);
+      setTile(bossCoord.col, bossSouthRow, 'road');
+      bossGateHub = { col: bossCoord.col, row: bossSouthRow };
 
       pois.push({
         id: 'enc_dread_citadel',
@@ -1367,7 +1319,96 @@ function generateVoronoiRegionalOverworld(
     }
   }
 
-  // 8. Final Gate & Entrance Passability Guarantee for All POIs
+  // 8. Carve Strictly Orthogonal (4-Way) Footprint-Safe Roads Across Regions & Southern POI Gates
+  const protection = buildRoadProtectionSets(cols, rows, pois, heroStart);
+
+  // Resolve a clean non-footprint road hub coordinate per region
+  const resolveRegionRoadHub = (regId: number): { col: number; row: number } => {
+    const reg = regions[regId];
+    if (reg.role === 'haven_start') return heroStart;
+    if (reg.role === 'boss' && bossGateHub) return bossGateHub;
+
+    const baseKey = `${reg.hubCol},${reg.hubRow}`;
+    if (
+      !protection.noRoadKeys.has(baseKey) &&
+      !protection.avoidTransitKeys.has(baseKey)
+    ) {
+      return { col: reg.hubCol, row: reg.hubRow };
+    }
+
+    for (let radius = 1; radius <= 4; radius++) {
+      for (let dr = -radius; dr <= radius; dr++) {
+        for (let dc = -radius; dc <= radius; dc++) {
+          const c = reg.hubCol + dc;
+          const r = reg.hubRow + dr;
+          if (c < 2 || c >= cols - 2 || r < 2 || r >= rows - 2) continue;
+          const k = `${c},${r}`;
+          if (
+            !protection.noRoadKeys.has(k) &&
+            !protection.avoidTransitKeys.has(k) &&
+            !borderTileSet.has(k)
+          ) {
+            return { col: c, row: r };
+          }
+        }
+      }
+    }
+    return { col: reg.hubCol, row: reg.hubRow };
+  };
+
+  for (const edge of selectedEdges) {
+    const fromHub = resolveRegionRoadHub(edge.rA);
+    const toHub = resolveRegionRoadHub(edge.rB);
+    carveOrthogonalRoad(
+      grid,
+      cols,
+      rows,
+      setTile,
+      fromHub.col,
+      fromHub.row,
+      edge.passCol,
+      edge.passRow,
+      protection,
+      borderTileSet,
+      passOpenKeys
+    );
+    carveOrthogonalRoad(
+      grid,
+      cols,
+      rows,
+      setTile,
+      edge.passCol,
+      edge.passRow,
+      toHub.col,
+      toHub.row,
+      protection,
+      borderTileSet,
+      passOpenKeys
+    );
+  }
+
+  for (const { regionId, poi } of regionalStructureSpurs) {
+    const hub = resolveRegionRoadHub(regionId);
+    const southRow = Math.min(rows - 2, poi.row + 1);
+    borderTileSet.delete(`${poi.col},${southRow}`);
+    carveOrthogonalRoad(
+      grid,
+      cols,
+      rows,
+      setTile,
+      hub.col,
+      hub.row,
+      poi.col,
+      southRow,
+      protection,
+      borderTileSet,
+      passOpenKeys
+    );
+    setTile(poi.col, southRow, 'road');
+    setTile(poi.col, poi.row, 'road');
+  }
+
+  // 9. Final Gate & Entrance Passability Guarantee for All POIs
   for (const p of pois) {
     if (p.type === 'town') {
       setTile(p.col, p.row, 'citadel');
@@ -1384,13 +1425,17 @@ function generateVoronoiRegionalOverworld(
       }
     }
 
-    // Guarantee southern front gate approach is passable & unblocked for tall buildings
+    // Guarantee southern front gate approach is passable & unblocked for all POIs
     if (p.row + 1 < rows - 1 && !passOpenKeys.has(`${p.col},${p.row}`)) {
       const southKey = `${p.col},${p.row + 1}`;
       const southTile = grid.get(southKey);
       if (!southTile || !southTile.passable || borderTileSet.has(southKey)) {
         borderTileSet.delete(southKey);
-        setTile(p.col, p.row + 1, 'road');
+        setTile(
+          p.col,
+          p.row + 1,
+          p.type === 'treasure_chest' || p.isStayFront ? 'grass' : 'road'
+        );
       }
     }
   }
@@ -1762,37 +1807,70 @@ export function generateProceduralOverworld(
       },
     ];
 
-    // Carve road moving vertically FIRST then horizontally so roads enter tall POIs from E/W/S!
-    const carveRoadBetween = (
-      c0: number,
-      r0: number,
-      c1: number,
-      r1: number
-    ): void => {
-      let c = c0;
-      let r = r0;
-      setTile(c, r, 'road');
-      while (r !== r1) {
-        r += Math.sign(r1 - r);
-        setTile(c, r, 'road');
-      }
-      while (c !== c1) {
-        c += Math.sign(c1 - c);
-        setTile(c, r, 'road');
-      }
+    // Carve strictly 4-way orthogonal footprint-safe roads into each POI's southern front gate
+    const protection = buildRoadProtectionSets(cols, rows, pois, heroStart);
+    setTile(townCoord.col, townCoord.row, 'citadel');
+    setTile(townCoord.col, townCoord.row + 1, 'road');
+    setTile(heroStart.col, heroStart.row + 1, 'road');
+    setTile(heroStart.col, heroStart.row, 'grass');
+
+    const carveToSouthGate = (
+      fromCol: number,
+      fromRow: number,
+      target: { col: number; row: number }
+    ): { col: number; row: number } => {
+      const southRow = Math.min(rows - 1, target.row + 1);
+      carveOrthogonalRoad(
+        grid,
+        cols,
+        rows,
+        setTile,
+        fromCol,
+        fromRow,
+        target.col,
+        southRow,
+        protection
+      );
+      setTile(target.col, southRow, 'road');
+      setTile(target.col, target.row, 'road');
+      return { col: target.col, row: southRow };
     };
 
-    carveRoadBetween(heroStart.col, heroStart.row, goldMineCoord.col, goldMineCoord.row);
-    carveRoadBetween(heroStart.col, heroStart.row, shrineCoord.col, shrineCoord.row);
-    carveRoadBetween(goldMineCoord.col, goldMineCoord.row, watchtowerCoord.col, watchtowerCoord.row);
-    carveRoadBetween(heroStart.col, heroStart.row, raiderCoord.col, raiderCoord.row);
-    carveRoadBetween(raiderCoord.col, raiderCoord.row, crystalMineCoord.col, crystalMineCoord.row);
-    carveRoadBetween(raiderCoord.col, raiderCoord.row, sanctuaryCoord.col, sanctuaryCoord.row);
-    carveRoadBetween(sanctuaryCoord.col, sanctuaryCoord.row, umbralCoord.col, umbralCoord.row);
-    carveRoadBetween(umbralCoord.col, umbralCoord.row, bossCoord.col, bossCoord.row);
+    const startRoadHub = { col: heroStart.col, row: heroStart.row + 1 };
+    const goldGate = carveToSouthGate(
+      startRoadHub.col,
+      startRoadHub.row,
+      goldMineCoord
+    );
+    carveToSouthGate(startRoadHub.col, startRoadHub.row, shrineCoord);
+    carveToSouthGate(goldGate.col, goldGate.row, watchtowerCoord);
+
+    const raiderGate = carveToSouthGate(
+      startRoadHub.col,
+      startRoadHub.row,
+      raiderCoord
+    );
+    carveToSouthGate(raiderGate.col, raiderGate.row, crystalMineCoord);
+    const sanctuaryGate = carveToSouthGate(
+      raiderGate.col,
+      raiderGate.row,
+      sanctuaryCoord
+    );
+    carveOrthogonalRoad(
+      grid,
+      cols,
+      rows,
+      setTile,
+      sanctuaryGate.col,
+      sanctuaryGate.row,
+      umbralCoord.col,
+      umbralCoord.row,
+      protection
+    );
+    setTile(umbralCoord.col, umbralCoord.row, 'road');
+    carveToSouthGate(umbralCoord.col, umbralCoord.row, bossCoord);
 
     setTile(townCoord.col, townCoord.row, 'citadel');
-    setTile(heroStart.col, heroStart.row, 'road');
     for (const p of pois) {
       if (p.type !== 'town') {
         const existing = grid.get(`${p.col},${p.row}`);
@@ -1804,7 +1882,7 @@ export function generateProceduralOverworld(
           );
         }
       }
-      // Guarantee southern gate tile is passable for tall directional buildings
+      // Guarantee southern gate tile is passable for tall directional buildings & Stay-Front pickups
       if (p.row + 1 < rows) {
         const south = grid.get(`${p.col},${p.row + 1}`);
         if (south && !south.passable) {
@@ -1815,7 +1893,7 @@ export function generateProceduralOverworld(
   }
 
   // Assign deterministic HoMM2 GROUND32.TIL & ROAD.ICN auto-tile indices
-  const finalTiles = computeAutoTileIndices(cols, rows, grid);
+  const finalTiles = computeAutoTileIndices(cols, rows, grid, pois);
 
   const base = options.baseDefinition;
   return {

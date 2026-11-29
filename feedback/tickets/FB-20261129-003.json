@@ -1,0 +1,304 @@
+{
+  "id": "FB-20261129-003",
+  "status": "open",
+  "categories": [
+    "something_broke"
+  ],
+  "note": "If you click on treasure or an enemy, it is instant collection/into combat screen. then the actual character on the world map catches up and walks to destination. It needs to be click -> walk -> collect when within one tile. Additionally as a small bonus we need a nice crossed sword animation just before a fight begins instead of instant transition. Note screencap for this ticket is automatic and doesn't show the problem. can be ignored.",
+  "createdAtIso": "2026-11-29T03:31:14.904Z",
+  "updatedAtIso": "2026-11-29T03:31:14.904Z",
+  "autoTriggerRequested": false,
+  "screenshotRelPath": "feedback/screenshots/FB-20261129-003.png",
+  "context": {
+    "realWorldTimestampIso": "2026-11-29T03:28:49.300Z",
+    "timezone": "Australia/Sydney",
+    "sessionElapsedSec": 196.9,
+    "inGameTimestamp": {
+      "gameMode": "OVERWORLD",
+      "day": 1,
+      "week": 1,
+      "combatPhase": "PLACEMENT",
+      "combatTick": 0
+    },
+    "gameVersion": "0.1.0",
+    "gitCommit": "550d604",
+    "viewport": {
+      "width": 1910,
+      "height": 912,
+      "devicePixelRatio": 1
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "performance": {
+      "avgFps": 34.6,
+      "minFps": 17.2,
+      "p95FrameMs": 33.3,
+      "drawCalls": 141,
+      "triangles": 146106,
+      "textures": 234
+    },
+    "overworldState": {
+      "scenarioId": "mp2_broken_alliance",
+      "mapName": "Broken Alliance (HoMM2 MP2)",
+      "cols": 72,
+      "rows": 72,
+      "fogOfWarEnabled": false,
+      "exploredTileCount": 304,
+      "activeSubModal": "none",
+      "hero": {
+        "name": "Lord Vaelen",
+        "level": 1,
+        "xp": 95,
+        "xpToNextLevel": 100,
+        "col": 36,
+        "row": 25,
+        "movementPoints": 0,
+        "maxMovementPoints": 18,
+        "gold": 2250,
+        "crystals": 12,
+        "army": [
+          {
+            "slotIndex": 0,
+            "unitDefId": "royal_pikeman",
+            "stackSize": 11,
+            "equippedArtifactIds": [
+              "aegis_of_thorns"
+            ],
+            "preferredCol": 3,
+            "preferredRow": 4
+          },
+          {
+            "slotIndex": 1,
+            "unitDefId": "elven_longbow",
+            "stackSize": 9,
+            "equippedArtifactIds": [
+              "cinderblade"
+            ],
+            "preferredCol": 3,
+            "preferredRow": 2
+          },
+          {
+            "slotIndex": 2,
+            "unitDefId": "shadow_stalker",
+            "stackSize": 6,
+            "equippedArtifactIds": [
+              "vampiric_banner"
+            ],
+            "preferredCol": 5,
+            "preferredRow": 6
+          },
+          {
+            "slotIndex": 3,
+            "unitDefId": "sun_cleric",
+            "stackSize": 5,
+            "equippedArtifactIds": [],
+            "preferredCol": 2,
+            "preferredRow": 4
+          }
+        ],
+        "discoveredArtifacts": [
+          "aegis_of_thorns",
+          "cinderblade",
+          "vampiric_banner"
+        ]
+      },
+      "dailyGoldIncome": 500,
+      "dailyCrystalIncome": 0,
+      "cameraViewport": {
+        "centerX": 0.4910494949494953,
+        "centerY": 0.3819444444444445,
+        "width": 0.4316983579424415,
+        "height": 0.200261217219376
+      },
+      "nearbyPOIs": [
+        {
+          "id": "treasure_37_23",
+          "name": "Resource Cache",
+          "type": "treasure_chest",
+          "col": 37,
+          "row": 23,
+          "owner": "neutral",
+          "defeated": false,
+          "distance": 2.2
+        },
+        {
+          "id": "treasure_38_23",
+          "name": "Resource Cache",
+          "type": "treasure_chest",
+          "col": 38,
+          "row": 23,
+          "owner": "neutral",
+          "defeated": false,
+          "distance": 2.8
+        },
+        {
+          "id": "mine_37_22",
+          "name": "Gold & Ore Mine",
+          "type": "mine_gold",
+          "col": 37,
+          "row": 22,
+          "owner": "neutral",
+          "defeated": false,
+          "distance": 3.2
+        },
+        {
+          "id": "treasure_36_29",
+          "name": "Treasure Chest",
+          "type": "treasure_chest",
+          "col": 36,
+          "row": 29,
+          "owner": "neutral",
+          "defeated": false,
+          "distance": 4
+        },
+        {
+          "id": "treasure_32_26",
+          "name": "Traveler Campfire",
+          "type": "treasure_chest",
+          "col": 32,
+          "row": 26,
+          "owner": "neutral",
+          "defeated": false,
+          "distance": 4.1
+        },
+        {
+          "id": "shrine_32_23",
+          "name": "Observation Watchtower",
+          "type": "shrine_artifact",
+          "col": 32,
+          "row": 23,
+          "owner": "neutral",
+          "defeated": false,
+          "distance": 4.5
+        },
+        {
+          "id": "monster_40_23",
+          "name": "Frontier Warband",
+          "type": "enemy_army",
+          "col": 40,
+          "row": 23,
+          "owner": "player",
+          "defeated": true,
+          "distance": 4.5
+        },
+        {
+          "id": "mine_37_31",
+          "name": "Crystal & Gem Mine",
+          "type": "mine_crystal",
+          "col": 37,
+          "row": 31,
+          "owner": "neutral",
+          "defeated": false,
+          "distance": 6.1
+        }
+      ]
+    },
+    "arenaState": null,
+    "recentErrors": [],
+    "recentEvents": [
+      {
+        "timestampIso": "2026-11-29T03:28:37.611Z",
+        "event": "ARTIFACT_TRIGGERED",
+        "summary": "[T9] Royal Halberdier [Aegis of Thorns]"
+      },
+      {
+        "timestampIso": "2026-11-29T03:28:37.828Z",
+        "event": "ABILITY_CAST",
+        "summary": "[T10] Radiant Prelate -> Mend Stack"
+      },
+      {
+        "timestampIso": "2026-11-29T03:28:38.070Z",
+        "event": "ARTIFACT_TRIGGERED",
+        "summary": "[T11] Shadow Blade [Vampiric Banner]"
+      },
+      {
+        "timestampIso": "2026-11-29T03:28:38.072Z",
+        "event": "ARTIFACT_TRIGGERED",
+        "summary": "[T11] Sylvan Marksman [Cinderblade]"
+      },
+      {
+        "timestampIso": "2026-11-29T03:28:38.074Z",
+        "event": "ARTIFACT_TRIGGERED",
+        "summary": "[T11] Royal Halberdier [Aegis of Thorns]"
+      },
+      {
+        "timestampIso": "2026-11-29T03:28:38.610Z",
+        "event": "ARTIFACT_TRIGGERED",
+        "summary": "[T13] Shadow Blade [Vampiric Banner]"
+      },
+      {
+        "timestampIso": "2026-11-29T03:28:38.612Z",
+        "event": "ARTIFACT_TRIGGERED",
+        "summary": "[T13] Sylvan Marksman [Cinderblade]"
+      },
+      {
+        "timestampIso": "2026-11-29T03:28:38.613Z",
+        "event": "ARTIFACT_TRIGGERED",
+        "summary": "[T13] Royal Halberdier [Aegis of Thorns]"
+      },
+      {
+        "timestampIso": "2026-11-29T03:28:38.855Z",
+        "event": "UNIT_DIED",
+        "summary": "[T14] Royal Halberdier (enemy) slain by Radiant Prelate"
+      },
+      {
+        "timestampIso": "2026-11-29T03:28:39.115Z",
+        "event": "ARTIFACT_TRIGGERED",
+        "summary": "[T15] Shadow Blade [Vampiric Banner]"
+      },
+      {
+        "timestampIso": "2026-11-29T03:28:39.577Z",
+        "event": "UNIT_DIED",
+        "summary": "[T17] Sylvan Marksman (enemy) slain by Shadow Blade"
+      },
+      {
+        "timestampIso": "2026-11-29T03:28:39.578Z",
+        "event": "ARTIFACT_TRIGGERED",
+        "summary": "[T17] Shadow Blade [Vampiric Banner]"
+      },
+      {
+        "timestampIso": "2026-11-29T03:28:39.579Z",
+        "event": "PHASE_CHANGED",
+        "summary": "phase=COMBAT_OVER tick=17"
+      },
+      {
+        "timestampIso": "2026-11-29T03:28:39.579Z",
+        "event": "COMBAT_ENDED",
+        "summary": "[T17] winner=player survivors=4"
+      },
+      {
+        "timestampIso": "2026-11-29T03:28:41.551Z",
+        "event": "OVERWORLD_POI_VISITED",
+        "summary": "monster_40_23 (enemy_army): Victory over Frontier Warband! Earned +650 Gold, +2 Crystals, +95 XP."
+      },
+      {
+        "timestampIso": "2026-11-29T03:28:41.574Z",
+        "event": "GAME_MODE_CHANGED",
+        "summary": "mode=OVERWORLD enc=none"
+      },
+      {
+        "timestampIso": "2026-11-29T03:28:41.593Z",
+        "event": "GAME_MODE_CHANGED",
+        "summary": "mode=OVERWORLD enc=none"
+      },
+      {
+        "timestampIso": "2026-11-29T03:28:41.595Z",
+        "event": "PHASE_CHANGED",
+        "summary": "phase=PLACEMENT tick=0"
+      },
+      {
+        "timestampIso": "2026-11-29T03:28:41.610Z",
+        "event": "GAME_MODE_CHANGED",
+        "summary": "mode=OVERWORLD enc=none"
+      },
+      {
+        "timestampIso": "2026-11-29T03:28:46.853Z",
+        "event": "HERO_MOVED_OVERWORLD",
+        "summary": "steps=3 remainingMP=0"
+      }
+    ]
+  },
+  "claim": null,
+  "verification": null,
+  "resolutionSummary": null,
+  "resolvedAtIso": null
+}

@@ -1,0 +1,277 @@
+{
+  "id": "FB-20261129-002",
+  "status": "in_progress",
+  "categories": [],
+  "note": "when selecting random map the tilemapping is completely off and weird. roads don't work. terrain flickers visuals look wrong. needs a proper tilemapping system that is industry standard",
+  "createdAtIso": "2026-11-29T02:38:21.393Z",
+  "updatedAtIso": "2026-11-29T02:43:16.399Z",
+  "autoTriggerRequested": true,
+  "screenshotRelPath": "feedback/screenshots/FB-20261129-002.png",
+  "context": {
+    "realWorldTimestampIso": "2026-11-29T02:37:28.875Z",
+    "timezone": "Australia/Sydney",
+    "sessionElapsedSec": 93,
+    "inGameTimestamp": {
+      "gameMode": "OVERWORLD",
+      "day": 1,
+      "week": 1,
+      "combatPhase": "PLACEMENT",
+      "combatTick": 0
+    },
+    "gameVersion": "0.1.0",
+    "gitCommit": "550d604",
+    "viewport": {
+      "width": 1910,
+      "height": 912,
+      "devicePixelRatio": 1
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "performance": {
+      "avgFps": 29.4,
+      "minFps": 24,
+      "p95FrameMs": 41.5,
+      "drawCalls": 339,
+      "triangles": 17210,
+      "textures": 141
+    },
+    "overworldState": {
+      "scenarioId": "proc_valley_828572",
+      "mapName": "Valley of Aethelgard #828572",
+      "cols": 24,
+      "rows": 24,
+      "fogOfWarEnabled": false,
+      "exploredTileCount": 151,
+      "activeSubModal": "none",
+      "hero": {
+        "name": "Lord Vaelen",
+        "level": 1,
+        "xp": 0,
+        "xpToNextLevel": 100,
+        "col": 5,
+        "row": 8,
+        "movementPoints": 18,
+        "maxMovementPoints": 18,
+        "gold": 2500,
+        "crystals": 10,
+        "army": [
+          {
+            "slotIndex": 0,
+            "unitDefId": "royal_pikeman",
+            "stackSize": 16,
+            "equippedArtifactIds": [
+              "aegis_of_thorns"
+            ],
+            "preferredCol": 2,
+            "preferredRow": 2
+          },
+          {
+            "slotIndex": 1,
+            "unitDefId": "elven_longbow",
+            "stackSize": 9,
+            "equippedArtifactIds": [
+              "cinderblade"
+            ],
+            "preferredCol": 4,
+            "preferredRow": 0
+          },
+          {
+            "slotIndex": 2,
+            "unitDefId": "shadow_stalker",
+            "stackSize": 6,
+            "equippedArtifactIds": [
+              "vampiric_banner"
+            ],
+            "preferredCol": 1,
+            "preferredRow": 3
+          },
+          {
+            "slotIndex": 3,
+            "unitDefId": "sun_cleric",
+            "stackSize": 5,
+            "equippedArtifactIds": [],
+            "preferredCol": 3,
+            "preferredRow": 1
+          }
+        ],
+        "discoveredArtifacts": [
+          "aegis_of_thorns",
+          "cinderblade",
+          "vampiric_banner",
+          "soul_harvester"
+        ]
+      },
+      "dailyGoldIncome": 500,
+      "dailyCrystalIncome": 0,
+      "cameraViewport": {
+        "centerX": 0.30184624612284267,
+        "centerY": 0.36265333176266223,
+        "width": 1,
+        "height": 0.6007836516581264
+      },
+      "nearbyPOIs": [
+        {
+          "id": "town_haven",
+          "name": "Haven Citadel",
+          "type": "town",
+          "col": 5,
+          "row": 6,
+          "owner": "player",
+          "defeated": false,
+          "distance": 2
+        },
+        {
+          "id": "chest_haven_campfire",
+          "name": "Scout's Campfire",
+          "type": "treasure_chest",
+          "col": 3,
+          "row": 9,
+          "owner": "neutral",
+          "defeated": false,
+          "distance": 2.2
+        },
+        {
+          "id": "enc_pass_0_3",
+          "name": "Chokepoint Dread Guard",
+          "type": "enemy_army",
+          "col": 7,
+          "row": 9,
+          "owner": "enemy",
+          "defeated": false,
+          "distance": 2.2
+        },
+        {
+          "id": "mine_gold_contested_3",
+          "name": "Highland Auric Deepmine",
+          "type": "mine_gold",
+          "col": 5,
+          "row": 12,
+          "owner": "neutral",
+          "defeated": false,
+          "distance": 4
+        },
+        {
+          "id": "dwelling_outpost_pike",
+          "name": "Halberdier Watchtower",
+          "type": "dwelling",
+          "col": 8,
+          "row": 5,
+          "owner": "neutral",
+          "defeated": false,
+          "distance": 4.2
+        },
+        {
+          "id": "mine_gold_west",
+          "name": "Sunstone Gold Mine",
+          "type": "mine_gold",
+          "col": 7,
+          "row": 2,
+          "owner": "neutral",
+          "defeated": false,
+          "distance": 6.3
+        },
+        {
+          "id": "mine_crystal_haven",
+          "name": "Starlight Ore & Crystal Mine",
+          "type": "mine_crystal",
+          "col": 3,
+          "row": 2,
+          "owner": "neutral",
+          "defeated": false,
+          "distance": 6.3
+        },
+        {
+          "id": "enc_pass_3_1",
+          "name": "Chokepoint Dread Guard",
+          "type": "enemy_army",
+          "col": 12,
+          "row": 9,
+          "owner": "enemy",
+          "defeated": false,
+          "distance": 7.1
+        }
+      ]
+    },
+    "arenaState": null,
+    "recentErrors": [],
+    "recentEvents": [
+      {
+        "timestampIso": "2026-11-29T02:35:55.923Z",
+        "event": "PHASE_CHANGED",
+        "summary": "phase=PLACEMENT tick=0"
+      },
+      {
+        "timestampIso": "2026-11-29T02:35:56.059Z",
+        "event": "GAME_MODE_CHANGED",
+        "summary": "mode=OVERWORLD enc=none"
+      },
+      {
+        "timestampIso": "2026-11-29T02:36:05.556Z",
+        "event": "HERO_MOVED_OVERWORLD",
+        "summary": "steps=1 remainingMP=13"
+      },
+      {
+        "timestampIso": "2026-11-29T02:36:06.395Z",
+        "event": "HERO_MOVED_OVERWORLD",
+        "summary": "steps=1 remainingMP=12"
+      },
+      {
+        "timestampIso": "2026-11-29T02:36:06.396Z",
+        "event": "OVERWORLD_POI_VISITED",
+        "summary": "town_haven (town): Lord Vaelen entered Haven Citadel."
+      },
+      {
+        "timestampIso": "2026-11-29T02:36:10.252Z",
+        "event": "HERO_MOVED_OVERWORLD",
+        "summary": "steps=2 remainingMP=10"
+      },
+      {
+        "timestampIso": "2026-11-29T02:36:10.252Z",
+        "event": "OVERWORLD_POI_VISITED",
+        "summary": "mine_gold_west (mine_gold): Flagged Sunstone Gold Mine! +250 Gold capture bonus & +500 Gold/day."
+      },
+      {
+        "timestampIso": "2026-11-29T02:37:00.405Z",
+        "event": "OVERWORLD_POI_VISITED",
+        "summary": "chest_meadow (treasure_chest): Opened Royal Supply Cache! Claimed +650 Gold and +60 XP."
+      },
+      {
+        "timestampIso": "2026-11-29T02:37:03.173Z",
+        "event": "HERO_MOVED_OVERWORLD",
+        "summary": "steps=1 remainingMP=8"
+      },
+      {
+        "timestampIso": "2026-11-29T02:37:04.922Z",
+        "event": "HERO_MOVED_OVERWORLD",
+        "summary": "steps=1 remainingMP=7"
+      },
+      {
+        "timestampIso": "2026-11-29T02:37:04.922Z",
+        "event": "OVERWORLD_POI_VISITED",
+        "summary": "dwelling_outpost_pike (dwelling): Claimed Halberdier Watchtower! +4 royal_pikeman joined your army & +3 weekly town growth!"
+      },
+      {
+        "timestampIso": "2026-11-29T02:37:09.864Z",
+        "event": "HERO_MOVED_OVERWORLD",
+        "summary": "steps=3 remainingMP=4"
+      },
+      {
+        "timestampIso": "2026-11-29T02:37:09.864Z",
+        "event": "OVERWORLD_POI_VISITED",
+        "summary": "shrine_soul (shrine_artifact): Unlocked Ancient Relic at Altar of the Soul Harvester: soul_harvester!"
+      },
+      {
+        "timestampIso": "2026-11-29T02:37:14.656Z",
+        "event": "HERO_MOVED_OVERWORLD",
+        "summary": "steps=2 remainingMP=2"
+      }
+    ]
+  },
+  "claim": {
+    "agentId": "subagent_overworld_sim",
+    "claimedAtIso": "2026-11-29T02:43:16.399Z",
+    "targetScope": "scope:overworld-sim"
+  },
+  "verification": null,
+  "resolutionSummary": null,
+  "resolvedAtIso": null
+}

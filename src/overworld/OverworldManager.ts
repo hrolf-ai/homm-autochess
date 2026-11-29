@@ -12,8 +12,8 @@ import {
 import { EventBus } from '../core/EventBus';
 import { axialToOffset, offsetToAxial } from '../math/HexMath';
 import { HeroState } from './HeroState';
+import { computeAutoTileIndices } from './AutoTiler';
 import {
-  computeAutoTileIndices,
   computeBuildingCollisionSet,
   generateProceduralOverworld,
   getPOIFootprintOffsets,
@@ -221,6 +221,26 @@ export class OverworldManager {
         visited: poi.type === 'town',
         defeated: false,
       });
+    }
+
+    // Automatically run HoMM2 GROUND32.TIL & ROAD.ICN autotiler on non-static maps
+    // when tiles do not all already carry precomputed tilIndex values (e.g. Valley of Aethelgard)
+    if (!this.staticMapUrl && this.tiles.size > 0) {
+      let allHaveTilIndex = true;
+      for (const t of this.tiles.values()) {
+        if (t.tilIndex === undefined) {
+          allHaveTilIndex = false;
+          break;
+        }
+      }
+      if (!allHaveTilIndex) {
+        computeAutoTileIndices(
+          this.cols,
+          this.rows,
+          this.tiles,
+          this.pois.values()
+        );
+      }
     }
 
     // Initialize Fog of War scouting exploration around Hero & Player Towns
@@ -1209,7 +1229,32 @@ export class OverworldManager {
       });
     }
 
-    computeAutoTileIndices(this.cols, this.rows, this.tiles);
+    if (!this.staticMapUrl) {
+      computeAutoTileIndices(
+        this.cols,
+        this.rows,
+        this.tiles,
+        this.pois.values()
+      );
+    } else {
+      const tempTiles = new Map<string, OverworldTileConfig>();
+      for (const [k, v] of this.tiles.entries()) {
+        tempTiles.set(k, { ...v });
+      }
+      computeAutoTileIndices(
+        this.cols,
+        this.rows,
+        tempTiles,
+        this.pois.values()
+      );
+      for (const { col, row } of validCoords) {
+        const k = this.tileKey(col, row);
+        const computed = tempTiles.get(k);
+        if (computed) {
+          this.tiles.set(k, computed);
+        }
+      }
+    }
 
     this.eventBus.emit('OVERWORLD_STATE_CHANGED', {
       snapshot: this.getSnapshot(),
@@ -1281,6 +1326,15 @@ export class OverworldManager {
       this.revealAround(col, row, TOWN_SCOUT_RADIUS);
     }
 
+    if (!this.staticMapUrl) {
+      computeAutoTileIndices(
+        this.cols,
+        this.rows,
+        this.tiles,
+        this.pois.values()
+      );
+    }
+
     this.eventBus.emit('OVERWORLD_STATE_CHANGED', {
       snapshot: this.getSnapshot(),
     });
@@ -1324,6 +1378,15 @@ export class OverworldManager {
 
     this.pois.set(existing.id, updated);
 
+    if (!this.staticMapUrl) {
+      computeAutoTileIndices(
+        this.cols,
+        this.rows,
+        this.tiles,
+        this.pois.values()
+      );
+    }
+
     this.eventBus.emit('OVERWORLD_STATE_CHANGED', {
       snapshot: this.getSnapshot(),
     });
@@ -1350,6 +1413,15 @@ export class OverworldManager {
     this.pushUndoSnapshot();
     this.pois.delete(targetId);
 
+    if (!this.staticMapUrl) {
+      computeAutoTileIndices(
+        this.cols,
+        this.rows,
+        this.tiles,
+        this.pois.values()
+      );
+    }
+
     this.eventBus.emit('OVERWORLD_STATE_CHANGED', {
       snapshot: this.getSnapshot(),
     });
@@ -1372,6 +1444,14 @@ export class OverworldManager {
     }
     this.hero.setPosition(col, row);
     this.revealAround(col, row, HERO_SCOUT_RADIUS);
+    if (!this.staticMapUrl) {
+      computeAutoTileIndices(
+        this.cols,
+        this.rows,
+        this.tiles,
+        this.pois.values()
+      );
+    }
     this.eventBus.emit('OVERWORLD_STATE_CHANGED', {
       snapshot: this.getSnapshot(),
     });

@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import brokenAllianceRaw from '../src/data/broken_alliance.json';
+import valleyCampaignRaw from '../src/data/overworld.json';
 import { EventBus } from '../src/core/EventBus';
 import { PRNG } from '../src/core/PRNG';
 import { axialToOffset, offsetToAxial } from '../src/math/HexMath';
-import { HeroState } from '../src/overworld/HeroState';
 import {
   computeAutoTileIndices,
+  FHEROES2_DIR,
+  ROAD_DIR,
+  setTerrainBoundaries,
+} from '../src/overworld/AutoTiler';
+import { HeroState } from '../src/overworld/HeroState';
+import {
+  computeBuildingCollisionSet,
   generateProceduralOverworld,
 } from '../src/overworld/MapGenerator';
 import { OverworldManager } from '../src/overworld/OverworldManager';
@@ -1052,5 +1059,340 @@ describe('Phase 4: PassabilityEngine, Monster ZOC, Stay-Front, FoW, Broken Allia
       overworld.getSnapshot().tiles
     );
     expect(autoTiled).toHaveLength(80);
+  });
+});
+
+describe('HoMM2 GROUND32.TIL AutoTiler, 8-Bit Road Masks & Solid Building Roof Collisions', () => {
+  it('assigns authentic fheroes2 GROUND32.TIL transition tiles + flipX/flipY at Grass/Water, Snow/Dirt, Swamp/Grass & Lava boundaries with unflipped interiors', () => {
+    // 8x6 synthetic biome grid:
+    // cols 0..2, rows 0..2: Grass | cols 3..4, rows 0..2: Water (2x3 ocean bay on top-right of grass)
+    // cols 5..7, rows 0..2: Swamp
+    // cols 0..3, rows 3..5: Snow  | cols 4..5, rows 3..5: Dirt | cols 6..7, rows 3..5: Corrupted (Lava)
+    const cols = 8;
+    const rows = 6;
+    const tiles: OverworldDefinition['tiles'] = [];
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        let terrain: OverworldDefinition['tiles'][number]['terrain'] = 'grass';
+        if (r <= 2) {
+          if (c <= 2) terrain = 'grass';
+          else if (c <= 4) terrain = 'water';
+          else terrain = 'swamp';
+        } else {
+          if (c <= 3) terrain = 'snow';
+          else if (c <= 5) terrain = 'dirt';
+          else terrain = 'corrupted';
+        }
+        tiles.push({
+          col: c,
+          row: r,
+          terrain,
+          moveCost: terrain === 'water' ? 99 : 1,
+          passable: terrain !== 'water',
+        });
+      }
+    }
+
+    computeAutoTileIndices(cols, rows, tiles);
+    const byKey = new Map(tiles.map((t) => [`${t.col},${t.row}`, t]));
+
+    // 1. Pure interior tiles MUST have flipX = false, flipY = false (no mirrored seams) and border clamping
+    const pureGrassEdge = byKey.get('0,0')!; // Top-left grass surrounded by grass & out-of-bounds clamped grass
+    expect(pureGrassEdge.tilIndex).toBeGreaterThanOrEqual(68);
+    expect(pureGrassEdge.tilIndex).toBeLessThanOrEqual(75);
+    expect(pureGrassEdge.flipX).toBe(false);
+    expect(pureGrassEdge.flipY).toBe(false);
+
+    const pureSnowInterior = byKey.get('1,4')!;
+    expect(pureSnowInterior.tilIndex).toBeGreaterThanOrEqual(130);
+    expect(pureSnowInterior.tilIndex).toBeLessThanOrEqual(135);
+    expect(pureSnowInterior.flipX).toBe(false);
+    expect(pureSnowInterior.flipY).toBe(false);
+
+    const pureSwampEdge = byKey.get('7,0')!;
+    expect(pureSwampEdge.tilIndex).toBeGreaterThanOrEqual(184);
+    expect(pureSwampEdge.tilIndex).toBeLessThanOrEqual(189);
+    expect(pureSwampEdge.flipX).toBe(false);
+    expect(pureSwampEdge.flipY).toBe(false);
+
+    // Corrupted strictly uses LAVA (startIndex=208, interior 246..251), never Wasteland (399..404)
+    const pureLavaEdge = byKey.get('7,5')!;
+    expect(pureLavaEdge.tilIndex).toBeGreaterThanOrEqual(246);
+    expect(pureLavaEdge.tilIndex).toBeLessThanOrEqual(251);
+    expect(pureLavaEdge.flipX).toBe(false);
+    expect(pureLavaEdge.flipY).toBe(false);
+
+    // 2. Grass/Water shoreline at (2, 1): Grass on N, S, W; Water on E -> Grass beach-right transition (30 + 8 + 16 + 0..3 = 54..57, flipX=false, flipY=false)
+    const grassCoastRight = byKey.get('2,1')!;
+    expect(grassCoastRight.tilIndex).toBeGreaterThanOrEqual(54);
+    expect(grassCoastRight.tilIndex).toBeLessThanOrEqual(57);
+    expect(grassCoastRight.flipX).toBe(false);
+    expect(grassCoastRight.flipY).toBe(false);
+
+    // Water shoreline at (3, 1): Water on N, S, E; Grass on W -> Water left transition (0 + 8 + 0..3 = 8..11, flipX=true, flipY=false)
+    const waterCoastLeft = byKey.get('3,1')!;
+    expect(waterCoastLeft.tilIndex).toBeGreaterThanOrEqual(8);
+    expect(waterCoastLeft.tilIndex).toBeLessThanOrEqual(11);
+    expect(waterCoastLeft.flipX).toBe(true);
+    expect(waterCoastLeft.flipY).toBe(false);
+
+    // 3. Snow/Dirt vertical border at (3, 4): Snow on N, S, W; Dirt on E -> Snow dirt-right transition (92 + 8 + 0..3 = 100..103, flipX=false, flipY=false)
+    const snowToDirtRight = byKey.get('3,4')!;
+    expect(snowToDirtRight.tilIndex).toBeGreaterThanOrEqual(100);
+    expect(snowToDirtRight.tilIndex).toBeLessThanOrEqual(103);
+    expect(snowToDirtRight.flipX).toBe(false);
+    expect(snowToDirtRight.flipY).toBe(false);
+
+    // Dirt next to Snow/Lava at (4, 5) (no adjacent Water): Dirt uses pure interior (337..342, flipX=false, flipY=false)
+    const dirtInterior = byKey.get('4,5')!;
+    expect(dirtInterior.tilIndex).toBeGreaterThanOrEqual(337);
+    expect(dirtInterior.tilIndex).toBeLessThanOrEqual(342);
+    expect(dirtInterior.flipX).toBe(false);
+    expect(dirtInterior.flipY).toBe(false);
+
+    // 4. Swamp/Grass boundary test on a dedicated 4x4 grid (cols 0..1 Swamp, cols 2..3 Grass)
+    const sgTiles: OverworldDefinition['tiles'] = [];
+    for (let r = 0; r < 4; r++) {
+      for (let c = 0; c < 4; c++) {
+        sgTiles.push({
+          col: c,
+          row: r,
+          terrain: c < 2 ? 'swamp' : 'grass',
+          moveCost: c < 2 ? 2 : 1,
+          passable: true,
+        });
+      }
+    }
+    computeAutoTileIndices(4, 4, sgTiles);
+    const sgMap = new Map(sgTiles.map((t) => [`${t.col},${t.row}`, t]));
+    // Swamp at (1, 1) borders Grass on E -> Swamp dirt-right transition (146 + 8 + 0..3 = 154..157, flipX=false)
+    const swampRight = sgMap.get('1,1')!;
+    expect(swampRight.tilIndex).toBeGreaterThanOrEqual(154);
+    expect(swampRight.tilIndex).toBeLessThanOrEqual(157);
+    expect(swampRight.flipX).toBe(false);
+    expect(swampRight.flipY).toBe(false);
+    // Grass at (2, 1) borders Swamp on W -> Grass dirt-left transition (30 + 8 + 0..3 = 38..41, flipX=true)
+    const grassLeft = sgMap.get('2,1')!;
+    expect(grassLeft.tilIndex).toBeGreaterThanOrEqual(38);
+    expect(grassLeft.tilIndex).toBeLessThanOrEqual(41);
+    expect(grassLeft.flipX).toBe(true);
+    expect(grassLeft.flipY).toBe(false);
+
+    // 5. Direct setTerrainBoundaries verification for bottom transition (flipY=true) & multi-pass deep biome propagation + relaxation
+    const bottomCheck = setTerrainBoundaries(
+      FHEROES2_DIR.DIRECTION_ALL & ~FHEROES2_DIR.BOTTOM,
+      0,
+      30,
+      2
+    );
+    expect(bottomCheck).toEqual({
+      matched: true,
+      tilIndex: 32,
+      flipX: false,
+      flipY: true,
+    });
+
+    // Deep 5x5 Snow mountain chain: center mountain at (2, 2) surrounded by 2 rings of mountains inside Snow inherits Snow (130..135), NOT Grass!
+    const deepSnowTiles: OverworldDefinition['tiles'] = [];
+    for (let r = 0; r < 7; r++) {
+      for (let c = 0; c < 7; c++) {
+        const isMtn = c >= 1 && c <= 5 && r >= 1 && r <= 5;
+        deepSnowTiles.push({
+          col: c,
+          row: r,
+          terrain: isMtn ? 'mountain' : 'snow',
+          moveCost: isMtn ? 99 : 1,
+          passable: !isMtn,
+        });
+      }
+    }
+    computeAutoTileIndices(7, 7, deepSnowTiles);
+    const deepCenterMtn = deepSnowTiles.find((t) => t.col === 3 && t.row === 3)!;
+    expect(deepCenterMtn.tilIndex).toBeGreaterThanOrEqual(130);
+    expect(deepCenterMtn.tilIndex).toBeLessThanOrEqual(135);
+
+    // 1-tile thin Snow peninsula at (2, 2) between Grass rows relaxes visually to DIRT (337..342) without mutating gameplay terrain!
+    const thinFingerTiles: OverworldDefinition['tiles'] = [];
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 5; c++) {
+        const isSnowFinger = r === 2 && c >= 1 && c <= 3;
+        thinFingerTiles.push({
+          col: c,
+          row: r,
+          terrain: isSnowFinger ? 'snow' : 'grass',
+          moveCost: 1,
+          passable: true,
+        });
+      }
+    }
+    computeAutoTileIndices(5, 5, thinFingerTiles);
+    const relaxedFingerTile = thinFingerTiles.find(
+      (t) => t.col === 2 && t.row === 2
+    )!;
+    expect(relaxedFingerTile.terrain).toBe('snow'); // Gameplay terrain untouched!
+    expect(relaxedFingerTile.tilIndex).toBeGreaterThanOrEqual(337);
+    expect(relaxedFingerTile.tilIndex).toBeLessThanOrEqual(342);
+  });
+
+  it('computes 8-bit road connectivity masks without diagonal blobs on 90° L-corners and connects N into Castle/POI gates', () => {
+    const cols = 6;
+    const rows = 6;
+    const tiles: OverworldDefinition['tiles'] = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        tiles.push({
+          col: c,
+          row: r,
+          terrain: 'grass',
+          moveCost: 1,
+          passable: true,
+        });
+      }
+    }
+    const setTerrainAt = (
+      c: number,
+      r: number,
+      terrain: OverworldDefinition['tiles'][number]['terrain']
+    ) => {
+      const t = tiles.find((x) => x.col === c && x.row === r)!;
+      t.terrain = terrain;
+    };
+
+    // Castle at (2, 1) on grass, road south at (2, 2) -> (2, 3) -> 90° L-corner East to (3, 3) -> pure diagonal jump to (4, 4)
+    setTerrainAt(2, 2, 'road');
+    setTerrainAt(2, 3, 'road');
+    setTerrainAt(3, 3, 'road');
+    setTerrainAt(4, 4, 'road');
+
+    const pois: OverworldDefinition['pois'] = [
+      {
+        id: 'town_gate_test',
+        name: 'Haven Gate',
+        type: 'town',
+        col: 2,
+        row: 1,
+        description: 'Castle gate',
+        icon: '🏰',
+      },
+    ];
+
+    computeAutoTileIndices(cols, rows, tiles, pois);
+    const byKey = new Map(tiles.map((t) => [`${t.col},${t.row}`, t]));
+
+    // (2, 2) is south of Castle (2, 1) and north of road (2, 3) -> N | S (NO NE/SE diagonal bit to (3, 3) because S=(2,3) is road!)
+    expect(byKey.get('2,2')!.roadIndex).toBe(ROAD_DIR.N | ROAD_DIR.S);
+
+    // (2, 3) is 90° L-corner connecting N (2, 2) and E (3, 3) -> strictly N | E, zero diagonal bits!
+    expect(byKey.get('2,3')!.roadIndex).toBe(ROAD_DIR.N | ROAD_DIR.E);
+
+    // (3, 3) connects W to (2, 3), does NOT include NW to (2, 2) (since W=(2,3) is road!),
+    // and DOES include SE to isolated diagonal road (4, 4) (since neither S=(3,4) nor E=(4,3) is road!)
+    expect(byKey.get('3,3')!.roadIndex).toBe(ROAD_DIR.W | ROAD_DIR.SE);
+    expect(byKey.get('4,4')!.roadIndex).toBe(ROAD_DIR.NW);
+  });
+
+  it('blocks northern roof & footprint tiles in computeBuildingCollisionSet even when terrain === road, and keeps Valley of Aethelgard & RMG roads 100% roof-free', () => {
+    const pois: OverworldDefinition['pois'] = [
+      {
+        id: 'castle_test',
+        name: 'Haven Citadel',
+        type: 'town',
+        col: 3,
+        row: 3,
+        description: 'Castle',
+        icon: '🏰',
+      },
+      {
+        id: 'mine_test',
+        name: 'Gold Mine',
+        type: 'mine_gold',
+        col: 6,
+        row: 3,
+        description: 'Mine',
+        icon: '⛏️',
+      },
+      {
+        id: 'dwelling_test',
+        name: 'Watchtower',
+        type: 'dwelling',
+        col: 8,
+        row: 3,
+        description: 'Dwelling',
+        icon: '🛡️',
+      },
+    ];
+
+    // Paint 'road' directly underneath all northern roof & side-wall footprint tiles
+    const roadRoofTiles: OverworldDefinition['tiles'] = [
+      { col: 2, row: 2, terrain: 'road', moveCost: 1, passable: true },
+      { col: 3, row: 2, terrain: 'road', moveCost: 1, passable: true },
+      { col: 4, row: 2, terrain: 'road', moveCost: 1, passable: true },
+      { col: 2, row: 3, terrain: 'road', moveCost: 1, passable: true },
+      { col: 5, row: 3, terrain: 'road', moveCost: 1, passable: true },
+      { col: 6, row: 2, terrain: 'road', moveCost: 1, passable: true },
+      { col: 8, row: 2, terrain: 'road', moveCost: 1, passable: true },
+    ];
+
+    const blocked = computeBuildingCollisionSet(12, 8, roadRoofTiles, pois, {
+      col: 3,
+      row: 4,
+    });
+
+    // Every northern roof & side wall MUST remain blocked despite terrain === 'road'!
+    expect(blocked.has('2,2')).toBe(true);
+    expect(blocked.has('3,2')).toBe(true);
+    expect(blocked.has('4,2')).toBe(true);
+    expect(blocked.has('2,3')).toBe(true);
+    expect(blocked.has('5,3')).toBe(true);
+    expect(blocked.has('6,2')).toBe(true);
+    expect(blocked.has('8,2')).toBe(true);
+    // Action entrances & Hero tile remain open
+    expect(blocked.has('3,3')).toBe(false);
+    expect(blocked.has('6,3')).toBe(false);
+    expect(blocked.has('8,3')).toBe(false);
+    expect(blocked.has('3,4')).toBe(false);
+
+    // Verify Valley of Aethelgard (src/data/overworld.json) auto-tiles cleanly on load and has zero road-on-roof collisions
+    const bus = new EventBus();
+    const om = new OverworldManager(bus);
+    om.loadOverworld(valleyCampaignRaw as unknown as OverworldDefinition);
+    const campaignSnap = om.getSnapshot();
+    const campaignBlocked = om.getBuildingCollisionSet();
+
+    for (const tile of campaignSnap.tiles) {
+      expect(tile.tilIndex).toBeDefined();
+      if (tile.terrain === 'road') {
+        expect(campaignBlocked.has(`${tile.col},${tile.row}`)).toBe(false);
+      }
+    }
+    expect(om.findOverworldPath(3, 1).path.length).toBeGreaterThan(0); // mine_gold_west
+    expect(om.findOverworldPath(5, 1).path.length).toBeGreaterThan(0); // dwelling_outpost_pike
+    expect(om.findOverworldPath(3, 5).path.length).toBeGreaterThan(0); // shrine_soul
+
+    // Verify both Compact (12x10) and Voronoi (24x24) RMG never carve roads onto building footprints
+    for (const [c, r] of [
+      [12, 10],
+      [24, 24],
+    ] as const) {
+      const gen = generateProceduralOverworld({
+        seed: 20261129,
+        cols: c,
+        rows: r,
+        template: 'valley',
+      });
+      const genBlocked = computeBuildingCollisionSet(
+        gen.cols,
+        gen.rows,
+        gen.tiles,
+        gen.pois,
+        gen.startingHero
+      );
+      for (const t of gen.tiles) {
+        if (t.terrain === 'road') {
+          expect(genBlocked.has(`${t.col},${t.row}`)).toBe(false);
+        }
+      }
+    }
   });
 });

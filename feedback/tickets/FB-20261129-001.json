@@ -1,0 +1,243 @@
+{
+  "id": "FB-20261129-001",
+  "status": "in_progress",
+  "categories": [
+    "something_broke"
+  ],
+  "note": "arrows, chests and the character are off center for the tiles. the pathfinding/colisions seem incorrect.",
+  "createdAtIso": "2026-11-29T02:36:57.254Z",
+  "updatedAtIso": "2026-11-29T02:43:16.325Z",
+  "autoTriggerRequested": true,
+  "screenshotRelPath": "feedback/screenshots/FB-20261129-001.png",
+  "context": {
+    "realWorldTimestampIso": "2026-11-29T02:36:18.908Z",
+    "timezone": "Australia/Sydney",
+    "sessionElapsedSec": 23,
+    "inGameTimestamp": {
+      "gameMode": "OVERWORLD",
+      "day": 1,
+      "week": 1,
+      "combatPhase": "PLACEMENT",
+      "combatTick": 0
+    },
+    "gameVersion": "0.1.0",
+    "gitCommit": "550d604",
+    "viewport": {
+      "width": 1910,
+      "height": 912,
+      "devicePixelRatio": 1
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "performance": {
+      "avgFps": 37.5,
+      "minFps": 30,
+      "p95FrameMs": 33.3,
+      "drawCalls": 187,
+      "triangles": 4126,
+      "textures": 82
+    },
+    "overworldState": {
+      "scenarioId": "valley_of_aethelgard",
+      "mapName": "Valley of Aethelgard",
+      "cols": 12,
+      "rows": 10,
+      "fogOfWarEnabled": false,
+      "exploredTileCount": 77,
+      "activeSubModal": "none",
+      "hero": {
+        "name": "Lord Vaelen",
+        "level": 1,
+        "xp": 0,
+        "xpToNextLevel": 100,
+        "col": 3,
+        "row": 1,
+        "movementPoints": 10,
+        "maxMovementPoints": 14,
+        "gold": 1850,
+        "crystals": 10,
+        "army": [
+          {
+            "slotIndex": 0,
+            "unitDefId": "royal_pikeman",
+            "stackSize": 12,
+            "equippedArtifactIds": [
+              "aegis_of_thorns"
+            ],
+            "preferredCol": 2,
+            "preferredRow": 2
+          },
+          {
+            "slotIndex": 1,
+            "unitDefId": "elven_longbow",
+            "stackSize": 9,
+            "equippedArtifactIds": [
+              "cinderblade"
+            ],
+            "preferredCol": 4,
+            "preferredRow": 0
+          },
+          {
+            "slotIndex": 2,
+            "unitDefId": "shadow_stalker",
+            "stackSize": 6,
+            "equippedArtifactIds": [
+              "vampiric_banner"
+            ],
+            "preferredCol": 1,
+            "preferredRow": 3
+          },
+          {
+            "slotIndex": 3,
+            "unitDefId": "sun_cleric",
+            "stackSize": 5,
+            "equippedArtifactIds": [],
+            "preferredCol": 3,
+            "preferredRow": 1
+          }
+        ],
+        "discoveredArtifacts": [
+          "aegis_of_thorns",
+          "cinderblade",
+          "vampiric_banner"
+        ]
+      },
+      "dailyGoldIncome": 1000,
+      "dailyCrystalIncome": 0,
+      "cameraViewport": {
+        "centerX": 0.39791666666666664,
+        "centerY": 0.43068181818181817,
+        "width": 1,
+        "height": 1
+      },
+      "nearbyPOIs": [
+        {
+          "id": "mine_gold_west",
+          "name": "Sunstone Gold Mine",
+          "type": "mine_gold",
+          "col": 3,
+          "row": 1,
+          "owner": "player",
+          "defeated": false,
+          "distance": 0
+        },
+        {
+          "id": "chest_meadow",
+          "name": "Royal Supply Cache",
+          "type": "treasure_chest",
+          "col": 4,
+          "row": 2,
+          "owner": "neutral",
+          "defeated": false,
+          "distance": 1.4
+        },
+        {
+          "id": "dwelling_outpost_pike",
+          "name": "Halberdier Watchtower",
+          "type": "dwelling",
+          "col": 5,
+          "row": 1,
+          "owner": "neutral",
+          "defeated": false,
+          "distance": 2
+        },
+        {
+          "id": "town_haven",
+          "name": "Haven Citadel",
+          "type": "town",
+          "col": 1,
+          "row": 2,
+          "owner": "player",
+          "defeated": false,
+          "distance": 2.2
+        },
+        {
+          "id": "shrine_soul",
+          "name": "Altar of the Soul Harvester",
+          "type": "shrine_artifact",
+          "col": 3,
+          "row": 4,
+          "owner": "neutral",
+          "defeated": false,
+          "distance": 3
+        },
+        {
+          "id": "enc_border_guard",
+          "name": "Vanguard Raiders",
+          "type": "enemy_army",
+          "col": 6,
+          "row": 3,
+          "owner": "enemy",
+          "defeated": false,
+          "distance": 3.6
+        },
+        {
+          "id": "mine_crystal_north",
+          "name": "Starlight Crystal Cavern",
+          "type": "mine_crystal",
+          "col": 7,
+          "row": 2,
+          "owner": "neutral",
+          "defeated": false,
+          "distance": 4.1
+        },
+        {
+          "id": "dwelling_outpost_cleric",
+          "name": "Sanctuary of Dawn",
+          "type": "dwelling",
+          "col": 8,
+          "row": 4,
+          "owner": "neutral",
+          "defeated": false,
+          "distance": 5.8
+        }
+      ]
+    },
+    "arenaState": null,
+    "recentErrors": [],
+    "recentEvents": [
+      {
+        "timestampIso": "2026-11-29T02:35:55.923Z",
+        "event": "PHASE_CHANGED",
+        "summary": "phase=PLACEMENT tick=0"
+      },
+      {
+        "timestampIso": "2026-11-29T02:35:56.059Z",
+        "event": "GAME_MODE_CHANGED",
+        "summary": "mode=OVERWORLD enc=none"
+      },
+      {
+        "timestampIso": "2026-11-29T02:36:05.556Z",
+        "event": "HERO_MOVED_OVERWORLD",
+        "summary": "steps=1 remainingMP=13"
+      },
+      {
+        "timestampIso": "2026-11-29T02:36:06.395Z",
+        "event": "HERO_MOVED_OVERWORLD",
+        "summary": "steps=1 remainingMP=12"
+      },
+      {
+        "timestampIso": "2026-11-29T02:36:06.396Z",
+        "event": "OVERWORLD_POI_VISITED",
+        "summary": "town_haven (town): Lord Vaelen entered Haven Citadel."
+      },
+      {
+        "timestampIso": "2026-11-29T02:36:10.252Z",
+        "event": "HERO_MOVED_OVERWORLD",
+        "summary": "steps=2 remainingMP=10"
+      },
+      {
+        "timestampIso": "2026-11-29T02:36:10.252Z",
+        "event": "OVERWORLD_POI_VISITED",
+        "summary": "mine_gold_west (mine_gold): Flagged Sunstone Gold Mine! +250 Gold capture bonus & +500 Gold/day."
+      }
+    ]
+  },
+  "claim": {
+    "agentId": "subagent_render_3d",
+    "claimedAtIso": "2026-11-29T02:43:16.325Z",
+    "targetScope": "scope:render-3d"
+  },
+  "verification": null,
+  "resolutionSummary": null,
+  "resolvedAtIso": null
+}

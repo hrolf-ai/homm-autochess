@@ -60,7 +60,7 @@ const BIOME_TIL_RANGES: Record<OverworldTerrainType, readonly [number, number]> 
   road: [68, 75],
   forest: [68, 75],
   citadel: [68, 75],
-  mountain: [337, 342],
+  mountain: [68, 75],
   snow: [130, 135],
   swamp: [184, 189],
   corrupted: [246, 251],
@@ -68,6 +68,15 @@ const BIOME_TIL_RANGES: Record<OverworldTerrainType, readonly [number, number]> 
   dirt: [337, 342],
   beach: [415, 420],
 };
+
+interface SpriteOpaqueBounds {
+  /** Normalized X offset of opaque pixels' center relative to image center: (cx / w) - 0.5 */
+  normCenterX: number;
+  /** Normalized Y offset of opaque pixels' center relative to image center: (cy / h) - 0.5 */
+  normCenterY: number;
+  /** Ratio of transparent padding below the lowest opaque pixel: (h - bottomY) / h */
+  bottomPadRatio: number;
+}
 
 interface OverworldTileMeta {
   instanceId: number;
@@ -262,9 +271,14 @@ export class OverworldRenderer {
   private readonly unsubscribers: Array<() => void> = [];
   private readonly textureLoader = new THREE.TextureLoader();
   private readonly textureCache = new Map<string, THREE.Texture>();
+  private readonly spriteOpaqueBoundsCache = new Map<string, SpriteOpaqueBounds>();
+  private readonly billboardGeoCache = new Map<string, THREE.PlaneGeometry>();
+  private readonly sceneryOpaqueMatCache = new Map<string, THREE.MeshBasicMaterial>();
+  private readonly sceneryShadowMatCache = new Map<string, THREE.MeshBasicMaterial>();
+  private sceneryInstancedMeshes: THREE.InstancedMesh[] = [];
+  private alphaMeasureCanvas: HTMLCanvasElement | null = null;
 
   private ground32AtlasImg: HTMLImageElement | null = null;
-  private roadsAtlasImg: HTMLImageElement | null = null;
   private readonly staticMapImageCache = new Map<string, HTMLImageElement>();
   private readonly loadingStaticUrls = new Set<string>();
 
@@ -356,9 +370,10 @@ export class OverworldRenderer {
     1.65 * 0.94,
     1.65 * 0.94
   );
+  private readonly sharedArrowSize = 1.65 * 0.92;
   private readonly sharedArrowGeo = new THREE.PlaneGeometry(
-    1.65 * 0.88,
-    1.65 * 0.88
+    1.65 * 0.92,
+    1.65 * 0.92
   );
 
   // Raycasting helpers
@@ -463,12 +478,35 @@ export class OverworldRenderer {
     this.sceneManager.setOverworldBounds(-halfW, halfW, -halfH, halfH);
   }
 
-  private getPixelTexture(url: string, repeatX = 1, repeatY = 1): THREE.Texture {
+  private getPixelTexture(
+    url: string,
+    repeatX = 1,
+    repeatY = 1,
+    measureOpaqueBounds = false
+  ): THREE.Texture {
     const cacheKey = `${url}_${repeatX}x${repeatY}`;
     let tex = this.textureCache.get(cacheKey);
     if (tex) return tex;
 
-    tex = this.textureLoader.load(url);
+    tex = this.textureLoader.load(url, (loadedTex) => {
+      if (
+        measureOpaqueBounds ||
+        url.includes('/route/route_') ||
+        url.includes('treasure_chest') ||
+        url.includes('/pile_') ||
+        url.includes('/relic_') ||
+        url.includes('/campfire_')
+      ) {
+        const img = loadedTex.image as HTMLImageElement | undefined;
+        if (img && img.width > 0 && img.height > 0) {
+          const bounds = this.computeOpaqueAlphaBounds(img);
+          if (bounds) {
+            this.spriteOpaqueBoundsCache.set(url, bounds);
+            this.applyLoadedOpaqueBoundsToActiveMeshes(url, bounds);
+          }
+        }
+      }
+    });
     tex.magFilter = THREE.NearestFilter;
     tex.minFilter = THREE.NearestFilter;
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -482,6 +520,87 @@ export class OverworldRenderer {
     return tex;
   }
 
+  private computeOpaqueAlphaBounds(
+    img: HTMLImageElement
+  ): SpriteOpaqueBounds | null {
+    if (typeof document === 'undefined') return null;
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    if (w <= 0 || h <= 0 || w > 256 || h > 256) return null;
+
+    if (!this.alphaMeasureCanvas) {
+      this.alphaMeasureCanvas = document.createElement('canvas');
+    }
+    if (this.alphaMeasureCanvas.width < w) this.alphaMeasureCanvas.width = w;
+    if (this.alphaMeasureCanvas.height < h) this.alphaMeasureCanvas.height = h;
+
+    const ctx = this.alphaMeasureCanvas.getContext('2d', {
+      willReadFrequently: true,
+    });
+    if (!ctx) return null;
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    const data = ctx.getImageData(0, 0, w, h).data;
+
+    let minX = w;
+    let maxX = -1;
+    let minY = h;
+    let maxY = -1;
+
+    // Threshold >= 200 isolates solid sprite body pixels and ignores semi-transparent .ICN drop shadows (alpha <= 160)
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const a = data[(y * w + x) * 4 + 3];
+        if (a >= 200) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+
+    if (maxX < minX || maxY < minY) return null;
+
+    const cx = (minX + maxX + 1) * 0.5;
+    const cy = (minY + maxY + 1) * 0.5;
+    const bottomY = maxY + 1;
+
+    return {
+      normCenterX: cx / w - 0.5,
+      normCenterY: cy / h - 0.5,
+      bottomPadRatio: Math.max(0, (h - bottomY) / h),
+    };
+  }
+
+  private applyLoadedOpaqueBoundsToActiveMeshes(
+    url: string,
+    bounds: SpriteOpaqueBounds
+  ): void {
+    // 1. Live-update any active route arrow / destination 'X' quads using this sprite
+    for (const arrowMesh of this.previewArrowMeshes) {
+      if (arrowMesh.userData.spriteUrl === url) {
+        const wx = arrowMesh.userData.worldX as number;
+        const wz = arrowMesh.userData.worldZ as number;
+        const offX = bounds.normCenterX * this.sharedArrowSize;
+        const offZ = bounds.normCenterY * this.sharedArrowSize;
+        arrowMesh.userData.baseOffsetX = offX;
+        arrowMesh.userData.baseOffsetZ = offZ;
+        arrowMesh.position.set(wx - offX, 0.03, wz - offZ);
+      }
+    }
+
+    // 2. Live-update any single-tile pickup/campfire billboard awaiting exact horizontal centering
+    for (const entry of this.poiEntries.values()) {
+      const mb = entry.mainBillboard;
+      if (mb && mb.userData.autoCenterSpriteUrl === url) {
+        const planeW = mb.userData.planeWidth as number;
+        mb.position.x = -bounds.normCenterX * planeW;
+      }
+    }
+  }
+
   private preloadHoMM2Textures(): void {
     const dirs: CompassDir[] = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
     for (const d of dirs) {
@@ -490,35 +609,27 @@ export class OverworldRenderer {
       }
     }
 
-    this.getPixelTexture('/assets/homm2/route/route_0.png');
+    this.getPixelTexture('/assets/homm2/route/route_0.png', 1, 1, true);
     for (let idx = 25; idx <= 48; idx++) {
-      this.getPixelTexture(`/assets/homm2/route/route_${idx}.png`);
+      this.getPixelTexture(`/assets/homm2/route/route_${idx}.png`, 1, 1, true);
     }
 
+    this.getPixelTexture('/assets/homm2/sprites/treasure_chest.png', 1, 1, true);
     this.getPixelTexture('/assets/homm2/sprites/flag_neutral.png');
     for (let f = 0; f < 4; f++) {
       this.getPixelTexture(`/assets/homm2/sprites/flag_blue_${f}.png`);
       this.getPixelTexture(`/assets/homm2/sprites/flag_red_${f}.png`);
       this.getPixelTexture(`/assets/homm2/sprites/windmill_${f}.png`);
-      this.getPixelTexture(`/assets/homm2/sprites/campfire_${f}.png`);
+      this.getPixelTexture(`/assets/homm2/sprites/campfire_${f}.png`, 1, 1, true);
     }
 
-    // Preload GROUND32.TIL (768x576, 432 tiles) & ROAD.ICN (256x128, 32 tiles) atlases
+    // Preload GROUND32.TIL (768x576, 432 32x32 tiles, 24 cols x 18 rows) atlas
     if (typeof Image !== 'undefined') {
       const groundImg = new Image();
       groundImg.src = '/assets/homm2/atlases/ground32.png';
       groundImg.onload = () => {
         this.ground32AtlasImg = groundImg;
         if (this.currentSnapshot) {
-          this.bakeGroundCanvas(this.currentSnapshot);
-        }
-      };
-
-      const roadsImg = new Image();
-      roadsImg.src = '/assets/homm2/atlases/roads.png';
-      roadsImg.onload = () => {
-        this.roadsAtlasImg = roadsImg;
-        if (this.currentSnapshot && !this.currentSnapshot.staticMapUrl) {
           this.bakeGroundCanvas(this.currentSnapshot);
         }
       };
@@ -689,11 +800,14 @@ export class OverworldRenderer {
         toneMapped: false,
         depthWrite: false,
         depthTest: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       });
       const quad = new THREE.Mesh(this.sharedQuadGeo, mat);
       const w = this.squareToWorld(cell.col, cell.row);
-      quad.position.set(w.x, 0.055, w.z);
-      quad.renderOrder = 2550;
+      quad.position.set(w.x, 0.026, w.z);
+      quad.renderOrder = 210000;
       quad.raycast = NOOP_RAYCAST;
       this.editorGhostGroup.add(quad);
     }
@@ -846,7 +960,7 @@ export class OverworldRenderer {
       toneMapped: false,
     });
     const frameSlab = new THREE.Mesh(frameGeo, frameMat);
-    frameSlab.position.set(0, -0.32, 0);
+    frameSlab.position.set(0, -0.38, 0);
     frameSlab.raycast = NOOP_RAYCAST;
     this.pedestalGroup.add(frameSlab);
 
@@ -856,7 +970,7 @@ export class OverworldRenderer {
       toneMapped: false,
     });
     const innerGold = new THREE.Mesh(innerGoldGeo, goldMat);
-    innerGold.position.set(0, -0.3, 0);
+    innerGold.position.set(0, -0.36, 0);
     innerGold.raycast = NOOP_RAYCAST;
     this.pedestalGroup.add(innerGold);
 
@@ -870,7 +984,7 @@ export class OverworldRenderer {
       toneMapped: false,
     });
     const outerDark = new THREE.Mesh(outerDarkGeo, outerDarkMat);
-    outerDark.position.set(0, -0.36, 0);
+    outerDark.position.set(0, -0.42, 0);
     outerDark.raycast = NOOP_RAYCAST;
     this.pedestalGroup.add(outerDark);
   }
@@ -884,7 +998,7 @@ export class OverworldRenderer {
     const mapW = cols * this.tileSize;
     const mapH = rows * this.tileSize;
 
-    // 1. Authentic HoMM2 Pixel-Art Ground Canvas
+    // 1. Authentic HoMM2 Pixel-Art Ground Canvas (seated strictly at y = 0.0 with positive polygonOffset so overlays never Z-fight)
     const fallbackTex =
       cols === 12 && rows === 10
         ? this.getPixelTexture('/assets/homm2/overworld_ground.png')
@@ -898,28 +1012,28 @@ export class OverworldRenderer {
     });
     this.groundCanvasMesh = new THREE.Mesh(groundGeo, groundMat);
     this.groundCanvasMesh.name = 'HoMM2OverworldGroundCanvas';
-    this.groundCanvasMesh.position.set(0, 0.005, 0);
+    this.groundCanvasMesh.position.set(0, 0.0, 0);
+    this.groundCanvasMesh.renderOrder = 0;
     this.groundCanvasMesh.raycast = NOOP_RAYCAST;
     this.terrainGroup.add(this.groundCanvasMesh);
 
-    // 2. Invisible/Raycast Square Tile InstancedMesh
+    // 2. Raycast-Only Square Tile InstancedMesh (colorWrite: false, depthWrite: false — 100% raycastable, zero GPU overdraw or Z-fighting!)
     const tileGeo = new THREE.BoxGeometry(
       this.tileSize * 0.99,
       this.tileHeight,
       this.tileSize * 0.99
     );
     const tileMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.0,
+      colorWrite: false,
       depthWrite: false,
+      depthTest: false,
     });
 
     this.tileInstancedMesh = new THREE.InstancedMesh(tileGeo, tileMat, totalTiles);
     this.tileInstancedMesh.name = 'OverworldSquareInstancedMesh';
     this.terrainGroup.add(this.tileInstancedMesh);
 
-    // 3. Square Grid Cell Outlines + Footprint / ZOC / Hover Highlight Frame
+    // 3. Square Grid Cell Outlines + Footprint / ZOC / Hover Highlight Frame (y = 0.014)
     const borderGeo = new THREE.RingGeometry(
       this.tileSize * 0.455 * Math.SQRT2,
       this.tileSize * 0.495 * Math.SQRT2,
@@ -934,6 +1048,9 @@ export class OverworldRenderer {
       side: THREE.DoubleSide,
       toneMapped: false,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
 
     this.gridBorderInstancedMesh = new THREE.InstancedMesh(
@@ -942,10 +1059,11 @@ export class OverworldRenderer {
       totalTiles
     );
     this.gridBorderInstancedMesh.name = 'OverworldSquareGridBorderMesh';
+    this.gridBorderInstancedMesh.renderOrder = 10;
     this.gridBorderInstancedMesh.raycast = NOOP_RAYCAST;
     this.terrainGroup.add(this.gridBorderInstancedMesh);
 
-    // 4. Single-Draw-Call Passability Debug Overlay InstancedMesh
+    // 4. Single-Draw-Call Passability Debug Overlay InstancedMesh (y = 0.022)
     const debugQuadGeo = new THREE.PlaneGeometry(
       this.tileSize * 0.9,
       this.tileSize * 0.9
@@ -958,6 +1076,9 @@ export class OverworldRenderer {
       side: THREE.DoubleSide,
       toneMapped: false,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     this.passabilityDebugMesh = new THREE.InstancedMesh(
       debugQuadGeo,
@@ -966,7 +1087,7 @@ export class OverworldRenderer {
     );
     this.passabilityDebugMesh.name = 'OverworldPassabilityDebugMesh';
     this.passabilityDebugMesh.visible = this.editorPassabilityDebug;
-    this.passabilityDebugMesh.renderOrder = 240;
+    this.passabilityDebugMesh.renderOrder = 20;
     this.passabilityDebugMesh.raycast = NOOP_RAYCAST;
     this.terrainGroup.add(this.passabilityDebugMesh);
 
@@ -1016,7 +1137,7 @@ export class OverworldRenderer {
     this.shroudMesh = new THREE.Mesh(shroudGeo, shroudMat);
     this.shroudMesh.name = 'OverworldFogShroudMesh';
     this.shroudMesh.position.set(0, 1.65, 0);
-    this.shroudMesh.renderOrder = 2500;
+    this.shroudMesh.renderOrder = 200000;
     this.shroudMesh.visible = false;
     this.shroudMesh.raycast = NOOP_RAYCAST;
     this.overworldGroup.add(this.shroudMesh);
@@ -1028,22 +1149,25 @@ export class OverworldRenderer {
   // ============================================================================
 
   private tilePaintSig(cfg?: OverworldTileConfig): string {
-    if (!cfg) return 'grass::';
-    return `${cfg.terrain}:${cfg.tilIndex ?? ''}:${cfg.roadIndex ?? ''}`;
+    if (!cfg) return 'grass::::';
+    return `${cfg.terrain}:${cfg.tilIndex ?? ''}:${cfg.flipX ? 1 : 0}:${cfg.flipY ? 1 : 0}:${cfg.roadIndex ?? ''}`;
   }
 
   private poiStaticIdentity(poi: OverworldPOISnapshot): string {
     return `${poi.id}@${poi.col},${poi.row}:${poi.type}:${poi.spriteVariant ?? ''}`;
   }
 
-  private computeTileTerrainHash(tiles: OverworldTileConfig[]): number {
+  private computeTileTerrainHash(
+    tiles: OverworldTileConfig[],
+    pois: OverworldPOISnapshot[]
+  ): number {
     let h = 2166136261 >>> 0;
     for (let i = 0; i < tiles.length; i++) {
       const t = tiles[i];
       h ^= ((t.col & 0xff) << 16) | ((t.row & 0xff) << 8) | t.terrain.charCodeAt(0);
       h = Math.imul(h, 16777619) >>> 0;
       if (t.tilIndex !== undefined) {
-        h ^= t.tilIndex + 1024;
+        h ^= (t.tilIndex + 1024) | (t.flipX ? 0x10000 : 0) | (t.flipY ? 0x20000 : 0);
         h = Math.imul(h, 16777619) >>> 0;
       }
       if (t.roadIndex !== undefined) {
@@ -1051,7 +1175,38 @@ export class OverworldRenderer {
         h = Math.imul(h, 16777619) >>> 0;
       }
     }
+    for (let i = 0; i < pois.length; i++) {
+      const p = pois[i];
+      if (this.isRoadConnectablePOI(p)) {
+        h ^= ((p.col & 0xff) << 8) ^ (p.row & 0xff) ^ p.type.charCodeAt(0);
+        h = Math.imul(h, 16777619) >>> 0;
+      }
+    }
     return h;
+  }
+
+  private isRoadConnectablePOI(poi: OverworldPOISnapshot): boolean {
+    if (
+      poi.type === 'town' ||
+      poi.type === 'mine_gold' ||
+      poi.type === 'mine_crystal' ||
+      poi.type === 'dwelling'
+    ) {
+      return true;
+    }
+    if (
+      poi.type === 'shrine_artifact' &&
+      !poi.spriteVariant?.startsWith('relic_')
+    ) {
+      return true;
+    }
+    if (poi.spriteVariant === 'windmill' || poi.spriteVariant === 'observatory') {
+      return true;
+    }
+    if (poi.id.startsWith('siege_castle_')) {
+      return true;
+    }
+    return false;
   }
 
   private computeStringListHash(items: string[]): number {
@@ -1161,7 +1316,7 @@ export class OverworldRenderer {
     }
 
     // 3. Rebuild Ground Canvas & Scenery only when terrain tiles or scenario change
-    const tileHash = this.computeTileTerrainHash(snapshot.tiles);
+    const tileHash = this.computeTileTerrainHash(snapshot.tiles, snapshot.pois);
     const nextGroundKey = `${scenarioIdentity}::${snapshot.tiles.length}::${tileHash}::${this.editedStaticTileKeys.size}`;
     const footprintHash = this.computeStringListHash(
       snapshot.blockedFootprintTiles ?? Array.from(this.buildingCollisionSet)
@@ -1186,7 +1341,7 @@ export class OverworldRenderer {
   }
 
   // ============================================================================
-  // Ground Baking: Static 2304x2304 Map PNG + GROUND32.TIL (432) & ROAD.ICN (32)
+  // Ground Baking: Static 2304x2304 Map PNG + GROUND32.TIL (432) + Pixel-Art Roads
   // ============================================================================
 
   private bakeGroundCanvas(snapshot: OverworldSnapshot): void {
@@ -1217,6 +1372,13 @@ export class OverworldRenderer {
     if (!ctx) return;
     ctx.imageSmoothingEnabled = false;
 
+    const poiGateSet = new Set<string>();
+    for (const p of snapshot.pois) {
+      if (this.isRoadConnectablePOI(p)) {
+        poiGateSet.add(this.coordKey(p.col, p.row));
+      }
+    }
+
     // Mode A: Pixel-perfect pre-extracted HoMM2 Static Map (e.g. Broken Alliance 2304x2304)
     if (snapshot.staticMapUrl) {
       const staticImg = this.ensureStaticMapImageLoaded(snapshot.staticMapUrl);
@@ -1239,12 +1401,40 @@ export class OverworldRenderer {
           const cfg = tileLookup.get(editedKey);
           this.drawAtlasTilePatch(ctx, c, r, cfg, tileLookup);
         }
-        // Re-stitch cobblestone roads across edited road tiles and their immediate neighbors
+        const repaintedRoads = new Set<string>();
         for (const editedKey of this.editedStaticTileKeys) {
           const [cStr, rStr] = editedKey.split(',');
-          const c = Number(cStr);
-          const r = Number(rStr);
-          this.drawRoadConnectionsAround(ctx, c, r, w, h, tileLookup);
+          const centerC = Number(cStr);
+          const centerR = Number(rStr);
+          for (let dr = -1; dr <= 1; dr++) {
+            for (let dc = -1; dc <= 1; dc++) {
+              const cc = centerC + dc;
+              const rr = centerR + dr;
+              if (cc < 0 || cc >= this.cols || rr < 0 || rr >= this.rows) continue;
+              const rk = this.coordKey(cc, rr);
+              if (repaintedRoads.has(rk)) continue;
+              const cfg = tileLookup.get(rk);
+              if (this.isRoadTileConfig(cfg)) {
+                repaintedRoads.add(rk);
+                const mask = this.computeRoadConnectivityMask(
+                  cc,
+                  rr,
+                  cfg,
+                  tileLookup,
+                  poiGateSet
+                );
+                this.drawPixelArtRoadTile(
+                  ctx,
+                  cc * 32,
+                  rr * 32,
+                  mask,
+                  cc * 31 + rr * 17,
+                  w,
+                  h
+                );
+              }
+            }
+          }
         }
       }
 
@@ -1252,7 +1442,7 @@ export class OverworldRenderer {
       return;
     }
 
-    // Mode B: Campaign & Procedural RMG Maps — Bake from ground32.png (432 tiles) + roads.png (32 tiles)
+    // Mode B: Campaign & Procedural RMG Maps — Bake from ground32.png (432 tiles) + Pixel-Art Roads
     if (!this.ground32AtlasImg) return;
 
     const tileLookup = new Map<string, OverworldTileConfig>();
@@ -1260,7 +1450,7 @@ export class OverworldRenderer {
       tileLookup.set(this.coordKey(t.col, t.row), t);
     }
 
-    // 1. Base GROUND32.TIL Biome Pass
+    // 1. Base GROUND32.TIL Biome & AutoTiler Transition Pass (24 cols x 18 rows = 432 32x32 tiles)
     for (let r = 0; r < this.rows; r++) {
       for (let c = 0; c < this.cols; c++) {
         const cfg = tileLookup.get(this.coordKey(c, r));
@@ -1268,26 +1458,27 @@ export class OverworldRenderer {
       }
     }
 
-    // 2. Sandy Shoreline Borders around Water Tiles (GROUND32.TIL beach index 415)
+    // 2. Fallback Sandy Shoreline Edging ONLY when neither water tile nor neighbor has AutoTiler tilIndex
     const beachIdx = 415;
     const beachSx = (beachIdx % 24) * 32;
     const beachSy = Math.floor(beachIdx / 24) * 32;
     for (let r = 0; r < this.rows; r++) {
       for (let c = 0; c < this.cols; c++) {
-        const terrain = tileLookup.get(this.coordKey(c, r))?.terrain ?? 'grass';
-        if (terrain !== 'water') continue;
+        const curCfg = tileLookup.get(this.coordKey(c, r));
+        if ((curCfg?.terrain ?? 'grass') !== 'water') continue;
+        if (curCfg?.tilIndex !== undefined) continue;
         const edges = [
-          { dc: 0, dr: -1, ox: 0, oy: 0, bw: 32, bh: 5 },
-          { dc: 0, dr: 1, ox: 0, oy: 27, bw: 32, bh: 5 },
-          { dc: -1, dr: 0, ox: 0, oy: 0, bw: 5, bh: 32 },
-          { dc: 1, dr: 0, ox: 27, oy: 0, bw: 5, bh: 32 },
+          { dc: 0, dr: -1, ox: 0, oy: 0, bw: 32, bh: 4 },
+          { dc: 0, dr: 1, ox: 0, oy: 28, bw: 32, bh: 4 },
+          { dc: -1, dr: 0, ox: 0, oy: 0, bw: 4, bh: 32 },
+          { dc: 1, dr: 0, ox: 28, oy: 0, bw: 4, bh: 32 },
         ];
         for (const e of edges) {
           const nc = c + e.dc;
           const nr = r + e.dr;
           if (nc < 0 || nc >= this.cols || nr < 0 || nr >= this.rows) continue;
-          const nt = tileLookup.get(this.coordKey(nc, nr))?.terrain ?? 'grass';
-          if (nt !== 'water') {
+          const nCfg = tileLookup.get(this.coordKey(nc, nr));
+          if ((nCfg?.terrain ?? 'grass') !== 'water' && nCfg?.tilIndex === undefined) {
             ctx.drawImage(
               this.ground32AtlasImg,
               beachSx + e.ox,
@@ -1304,26 +1495,40 @@ export class OverworldRenderer {
       }
     }
 
-    // 3. Authentic HoMM2 ROAD.ICN Atlas + Connected Cobblestone Strips
+    // 3. Connected HoMM2 Pixel-Art Cobblestone/Dirt Country Roads
     for (let r = 0; r < this.rows; r++) {
       for (let c = 0; c < this.cols; c++) {
         const cfg = tileLookup.get(this.coordKey(c, r));
-        if (
-          this.roadsAtlasImg &&
-          cfg?.roadIndex !== undefined &&
-          cfg.roadIndex >= 0 &&
-          cfg.roadIndex < 32
-        ) {
-          const rsx = (cfg.roadIndex % 8) * 32;
-          const rsy = Math.floor(cfg.roadIndex / 8) * 32;
-          ctx.drawImage(this.roadsAtlasImg, rsx, rsy, 32, 32, c * 32, r * 32, 32, 32);
-        } else if (cfg?.terrain === 'road' || cfg?.terrain === 'citadel') {
-          this.drawRoadTileConnections(ctx, c, r, w, h, tileLookup);
-        }
+        if (!this.isRoadTileConfig(cfg)) continue;
+        const roadMask = this.computeRoadConnectivityMask(
+          c,
+          r,
+          cfg,
+          tileLookup,
+          poiGateSet
+        );
+        this.drawPixelArtRoadTile(
+          ctx,
+          c * 32,
+          r * 32,
+          roadMask,
+          c * 31 + r * 17,
+          w,
+          h
+        );
       }
     }
 
     this.commitGroundTexture();
+  }
+
+  private isRoadTileConfig(cfg: OverworldTileConfig | undefined): boolean {
+    if (!cfg) return false;
+    return (
+      cfg.terrain === 'road' ||
+      cfg.terrain === 'citadel' ||
+      (cfg.roadIndex !== undefined && cfg.roadIndex > 0)
+    );
   }
 
   private drawAtlasTilePatch(
@@ -1334,20 +1539,20 @@ export class OverworldRenderer {
     tileLookup: Map<string, OverworldTileConfig>
   ): void {
     if (!this.ground32AtlasImg) return;
+    ctx.imageSmoothingEnabled = false;
 
     const terrain: OverworldTerrainType = cfg?.terrain ?? 'grass';
     let tilIndex = cfg?.tilIndex;
 
     if (tilIndex === undefined || tilIndex < 0 || tilIndex >= 432) {
-      const hash = Math.abs(c * 37 + r * 17 + c * r * 7);
-      if (terrain === 'corrupted') {
-        const range = (c + r) % 2 === 0 ? [246, 251] : [399, 404];
-        tilIndex = range[0] + (hash % (range[1] - range[0] + 1));
-      } else if (terrain === 'mountain') {
-        // Match mountain base ground to neighboring snow/desert/corrupted/grass biome
+      const hash = (((c * 73856093) ^ (r * 19349663)) >>> 0) % 997;
+      if (terrain === 'mountain') {
+        // Match mountain base ground to neighboring biome without alternating checkerboards
         const neighborT =
           tileLookup.get(this.coordKey(c, r + 1))?.terrain ??
           tileLookup.get(this.coordKey(c - 1, r))?.terrain ??
+          tileLookup.get(this.coordKey(c + 1, r))?.terrain ??
+          tileLookup.get(this.coordKey(c, r - 1))?.terrain ??
           'grass';
         const baseRange =
           neighborT === 'snow'
@@ -1355,10 +1560,12 @@ export class OverworldRenderer {
             : neighborT === 'desert'
               ? BIOME_TIL_RANGES.desert
               : neighborT === 'corrupted'
-                ? [399, 404]
+                ? BIOME_TIL_RANGES.corrupted
                 : neighborT === 'swamp'
                   ? BIOME_TIL_RANGES.swamp
-                  : BIOME_TIL_RANGES.grass;
+                  : neighborT === 'dirt'
+                    ? BIOME_TIL_RANGES.dirt
+                    : BIOME_TIL_RANGES.grass;
         tilIndex = baseRange[0] + (hash % (baseRange[1] - baseRange[0] + 1));
       } else {
         const range = BIOME_TIL_RANGES[terrain] ?? BIOME_TIL_RANGES.grass;
@@ -1371,8 +1578,9 @@ export class OverworldRenderer {
     const dx = c * 32;
     const dy = r * 32;
 
-    const flipX = cfg?.flipX ?? (terrain === 'grass' && ((c + r) & 1) === 1);
-    const flipY = cfg?.flipY ?? false;
+    // Only flip when AutoTiler explicitly requests horizontal/vertical transition symmetry
+    const flipX = Boolean(cfg?.flipX);
+    const flipY = Boolean(cfg?.flipY);
 
     if (flipX || flipY) {
       ctx.save();
@@ -1385,129 +1593,181 @@ export class OverworldRenderer {
     }
   }
 
-  private drawRoadConnectionsAround(
-    ctx: CanvasRenderingContext2D,
-    centerC: number,
-    centerR: number,
-    w: number,
-    h: number,
-    tileLookup: Map<string, OverworldTileConfig>
-  ): void {
-    for (let dr = -1; dr <= 1; dr++) {
-      for (let dc = -1; dc <= 1; dc++) {
-        const cc = centerC + dc;
-        const rr = centerR + dr;
-        if (cc < 0 || cc >= this.cols || rr < 0 || rr >= this.rows) continue;
-        const t = tileLookup.get(this.coordKey(cc, rr))?.terrain;
-        if (t === 'road' || t === 'citadel') {
-          this.drawRoadTileConnections(ctx, cc, rr, w, h, tileLookup);
-        }
-      }
-    }
-  }
-
-  private drawRoadTileConnections(
-    ctx: CanvasRenderingContext2D,
+  /**
+   * Computes the 8-bit HoMM2 compass road connectivity mask:
+   * N=0x01, NE=0x02, E=0x04, SE=0x08, S=0x10, SW=0x20, W=0x40, NW=0x80.
+   * Combines AutoTiler's `tile.roadIndex` with live neighbor road/citadel/POI-gate checks
+   * so straight segments, 90° corners, T-junctions, crossroads, 135° bends, and castle gates always connect.
+   */
+  private computeRoadConnectivityMask(
     c: number,
     r: number,
-    w: number,
-    h: number,
-    tileLookup: Map<string, OverworldTileConfig>
-  ): void {
-    const isRoadLike = (cc: number, rr: number): boolean => {
-      const t = tileLookup.get(this.coordKey(cc, rr))?.terrain;
-      return t === 'road' || t === 'citadel';
+    cfg: OverworldTileConfig | undefined,
+    tileLookup: Map<string, OverworldTileConfig>,
+    poiGateSet: Set<string>
+  ): number {
+    const isRoadNeighbor = (nc: number, nr: number): boolean => {
+      if (nc < 0 || nc >= this.cols || nr < 0 || nr >= this.rows) return false;
+      return this.isRoadTileConfig(tileLookup.get(this.coordKey(nc, nr)));
     };
 
-    const cx = c * 32 + 16;
-    const cy = r * 32 + 16;
-    let hasConn = false;
+    const isPassableInBounds = (nc: number, nr: number): boolean => {
+      if (nc < 0 || nc >= this.cols || nr < 0 || nr >= this.rows) return false;
+      const nt = tileLookup.get(this.coordKey(nc, nr))?.terrain ?? 'grass';
+      return nt !== 'water' && nt !== 'mountain';
+    };
 
-    const dirs = [
-      [1, 0],
-      [0, 1],
-      [1, 1],
-      [-1, 1],
-    ];
-    for (const [dc, dr] of dirs) {
-      if (isRoadLike(c + dc, r + dr)) {
-        // Skip diagonal cobble bridge if orthogonal corner already connects both
-        if (
-          dc !== 0 &&
-          dr !== 0 &&
-          (isRoadLike(c + dc, r) || isRoadLike(c, r + dr))
-        ) {
-          continue;
-        }
-        this.drawCobbleStrip(
-          ctx,
-          cx,
-          cy,
-          (c + dc) * 32 + 16,
-          (r + dr) * 32 + 16,
-          w,
-          h
-        );
-        hasConn = true;
-      }
+    // HoMM2 buildings have southern front gates (DIRECTION_BOTTOM_GATE), so roads approach from the south (N arm into gate)
+    let dynamicMask = 0;
+    if (isRoadNeighbor(c, r - 1) || poiGateSet.has(this.coordKey(c, r - 1))) {
+      dynamicMask |= DIR_MASK.N;
     }
+    if (isRoadNeighbor(c + 1, r)) dynamicMask |= DIR_MASK.E;
+    if (isRoadNeighbor(c, r + 1)) dynamicMask |= DIR_MASK.S;
+    if (isRoadNeighbor(c - 1, r)) dynamicMask |= DIR_MASK.W;
+    if (isRoadNeighbor(c + 1, r - 1)) dynamicMask |= DIR_MASK.NE;
+    if (isRoadNeighbor(c + 1, r + 1)) dynamicMask |= DIR_MASK.SE;
+    if (isRoadNeighbor(c - 1, r + 1)) dynamicMask |= DIR_MASK.SW;
+    if (isRoadNeighbor(c - 1, r - 1)) dynamicMask |= DIR_MASK.NW;
 
-    if (
-      !hasConn &&
-      !isRoadLike(c - 1, r) &&
-      !isRoadLike(c, r - 1) &&
-      !isRoadLike(c - 1, r - 1) &&
-      !isRoadLike(c + 1, r - 1)
-    ) {
-      // Also stamp ROAD.ICN horizontal/cross stone tile if available
-      if (this.roadsAtlasImg) {
-        const rsx = (2 % 8) * 32;
-        const rsy = Math.floor(2 / 8) * 32;
-        ctx.drawImage(this.roadsAtlasImg, rsx, rsy, 32, 32, c * 32, r * 32, 32, 32);
-      } else {
-        this.drawCobbleStrip(ctx, cx - 7, cy, cx + 7, cy, w, h);
-      }
-    }
+    const rawMask = (cfg?.roadIndex ?? 0) & 0xff;
+    let validRawMask = 0;
+    if ((rawMask & DIR_MASK.N) && isPassableInBounds(c, r - 1)) validRawMask |= DIR_MASK.N;
+    if ((rawMask & DIR_MASK.NE) && isPassableInBounds(c + 1, r - 1)) validRawMask |= DIR_MASK.NE;
+    if ((rawMask & DIR_MASK.E) && isPassableInBounds(c + 1, r)) validRawMask |= DIR_MASK.E;
+    if ((rawMask & DIR_MASK.SE) && isPassableInBounds(c + 1, r + 1)) validRawMask |= DIR_MASK.SE;
+    if ((rawMask & DIR_MASK.S) && isPassableInBounds(c, r + 1)) validRawMask |= DIR_MASK.S;
+    if ((rawMask & DIR_MASK.SW) && isPassableInBounds(c - 1, r + 1)) validRawMask |= DIR_MASK.SW;
+    if ((rawMask & DIR_MASK.W) && isPassableInBounds(c - 1, r)) validRawMask |= DIR_MASK.W;
+    if ((rawMask & DIR_MASK.NW) && isPassableInBounds(c - 1, r - 1)) validRawMask |= DIR_MASK.NW;
+
+    let mask = validRawMask | dynamicMask;
+
+    // Suppress 45° corner-pinch diagonals when an adjacent cardinal arm already forms an orthogonal bend
+    if (mask & (DIR_MASK.N | DIR_MASK.E)) mask &= ~DIR_MASK.NE;
+    if (mask & (DIR_MASK.S | DIR_MASK.E)) mask &= ~DIR_MASK.SE;
+    if (mask & (DIR_MASK.S | DIR_MASK.W)) mask &= ~DIR_MASK.SW;
+    if (mask & (DIR_MASK.N | DIR_MASK.W)) mask &= ~DIR_MASK.NW;
+
+    return mask;
   }
 
-  private drawCobbleStrip(
+  /**
+   * Dedicated HoMM2 KB.PAL Pixel-Art Cobblestone/Dirt Country Road Painter.
+   * Renders a crisp 10px-wide road centered at (15.5, 15.5) (x/y = 11..20) extending seamlessly
+   * to exact tile edge midpoints and 45° corners with warm sunlit cobbles, mortar, and 1px edge dithering.
+   */
+  private drawPixelArtRoadTile(
     ctx: CanvasRenderingContext2D,
-    x0: number,
-    y0: number,
-    x1: number,
-    y1: number,
-    w: number,
-    h: number
+    px: number,
+    py: number,
+    roadMask: number,
+    seed: number,
+    canvasW: number,
+    canvasH: number
   ): void {
-    const minX = Math.max(0, Math.min(x0, x1) - 7);
-    const maxX = Math.min(w - 1, Math.max(x0, x1) + 7);
-    const minY = Math.max(0, Math.min(y0, y1) - 7);
-    const maxY = Math.min(h - 1, Math.max(y0, y1) + 7);
-    const dx = x1 - x0;
-    const dy = y1 - y0;
-    const l2 = dx * dx + dy * dy;
+    const cx = px + 15.5;
+    const cy = py + 15.5;
 
-    for (let py = minY; py <= maxY; py += 2) {
-      for (let px = minX; px <= maxX; px += 2) {
-        const t =
-          l2 === 0
-            ? 0
-            : Math.max(0, Math.min(1, ((px - x0) * dx + (py - y0) * dy) / l2));
-        const dist = Math.hypot(px - (x0 + t * dx), py - (y0 + t * dy));
-        if (dist <= 5.5) {
-          const k = ((px * 7 + py * 13) ^ (px >> 1)) & 3;
-          ctx.fillStyle =
-            k === 0
-              ? '#bc9868'
-              : k === 1
-                ? '#a48052'
-                : k === 2
-                  ? '#ceae7c'
-                  : '#8c693e';
-          ctx.fillRect(px, py, 2, 2);
-        } else if (dist <= 7.2) {
-          ctx.fillStyle = '#73532c';
-          ctx.fillRect(px, py, 2, 2);
+    // Segment endpoints [x1, y1, isDiagonal]
+    const segments: Array<[number, number, boolean]> = [];
+    if (roadMask & DIR_MASK.N) segments.push([px + 15.5, py - 0.5, false]);
+    if (roadMask & DIR_MASK.E) segments.push([px + 32.5, py + 15.5, false]);
+    if (roadMask & DIR_MASK.S) segments.push([px + 15.5, py + 32.5, false]);
+    if (roadMask & DIR_MASK.W) segments.push([px - 0.5, py + 15.5, false]);
+    if (roadMask & DIR_MASK.NE) segments.push([px + 32.0, py, true]);
+    if (roadMask & DIR_MASK.SE) segments.push([px + 32.0, py + 32.0, true]);
+    if (roadMask & DIR_MASK.SW) segments.push([px, py + 32.0, true]);
+    if (roadMask & DIR_MASK.NW) segments.push([px, py, true]);
+
+    const hasDiag =
+      (roadMask & (DIR_MASK.NE | DIR_MASK.SE | DIR_MASK.SW | DIR_MASK.NW)) !== 0;
+    const pad = hasDiag ? 5 : 0;
+
+    const minGX = Math.max(0, px - pad);
+    const maxGX = Math.min(canvasW - 1, px + 31 + pad);
+    const minGY = Math.max(0, py - pad);
+    const maxGY = Math.min(canvasH - 1, py + 31 + pad);
+
+    for (let gy = minGY; gy <= maxGY; gy++) {
+      const outsideTileY = gy < py || gy > py + 31;
+      const sampleY = gy + 0.5;
+
+      for (let gx = minGX; gx <= maxGX; gx++) {
+        const outsideTileX = gx < px || gx > px + 31;
+        const outsideTile = outsideTileX || outsideTileY;
+        const sampleX = gx + 0.5;
+
+        let minDist = Infinity;
+
+        if (segments.length === 0) {
+          if (outsideTile) continue;
+          // Isolated single-tile cobblestone plaza pad: horizontal short span x = 10..21
+          const clampedX = Math.max(px + 11.5, Math.min(px + 19.5, sampleX));
+          minDist = Math.hypot(sampleX - clampedX, sampleY - cy);
+        } else {
+          for (let i = 0; i < segments.length; i++) {
+            const [sx1, sy1, isDiag] = segments[i];
+            if (outsideTile && !isDiag) continue;
+            const dx = sx1 - cx;
+            const dy = sy1 - cy;
+            const lenSq = dx * dx + dy * dy;
+            const t =
+              lenSq > 0
+                ? Math.max(
+                    0,
+                    Math.min(1, ((sampleX - cx) * dx + (sampleY - cy) * dy) / lenSq)
+                  )
+                : 0;
+            const d = Math.hypot(sampleX - (cx + t * dx), sampleY - (cy + t * dy));
+            if (d < minDist) minDist = d;
+          }
+        }
+
+        if (minDist > 5.35) continue;
+
+        const h =
+          ((Math.imul(gx, 73856093) ^
+            Math.imul(gy, 19349663) ^
+            Math.imul(seed, 83492791)) >>>
+            0);
+
+        if (minDist <= 3.35) {
+          // Sunlit HoMM2 KB.PAL center cobblestones with staggered 2px stone mortar seams
+          const rowBand = gy >> 1;
+          const staggerX = gx + (rowBand & 1) * 2;
+          const isMortar = (gy & 1) === 0 && (staggerX & 3) === 0;
+          if (isMortar) {
+            ctx.fillStyle = '#8b5a2b';
+          } else {
+            const stoneCell =
+              ((Math.imul(staggerX >> 1, 37) + Math.imul(rowBand, 59) + (h & 3)) >>>
+                0) %
+              5;
+            ctx.fillStyle =
+              stoneCell === 0
+                ? '#c8965e'
+                : stoneCell === 1
+                  ? '#b07d46'
+                  : stoneCell === 2
+                    ? '#bc8850'
+                    : stoneCell === 3
+                      ? '#c29058'
+                      : '#9c6a37';
+          }
+          ctx.fillRect(gx, gy, 1, 1);
+        } else if (minDist <= 4.35) {
+          // Warm packed earth shoulder
+          ctx.fillStyle = (h & 3) === 0 ? '#9c6a37' : '#8b5a2b';
+          ctx.fillRect(gx, gy, 1, 1);
+        } else if (minDist <= 4.85) {
+          // Dark border pebbles (ensures crisp 10px width x/y = 11..20)
+          ctx.fillStyle = '#5c3a21';
+          ctx.fillRect(gx, gy, 1, 1);
+        } else if ((h & 1) === 0) {
+          // Deterministic 1px outer pebble dithering into surrounding terrain
+          ctx.fillStyle = '#5c3a21';
+          ctx.fillRect(gx, gy, 1, 1);
         }
       }
     }
@@ -1627,9 +1887,6 @@ export class OverworldRenderer {
   ): void {
     this.instanceToMeta.clear();
     this.coordToInstance.clear();
-    if (rebuildScenery) {
-      this.clearGroup(this.terrainDecorGroup);
-    }
 
     const hasStaticMap = Boolean(this.currentSnapshot?.staticMapUrl);
     const tileLookup = new Map<string, OverworldTileConfig>();
@@ -1637,7 +1894,7 @@ export class OverworldRenderer {
       tileLookup.set(this.coordKey(t.col, t.row), t);
     }
 
-    const poiOccupiedCoords = new Set<string>();
+    const poiOccupiedCoords = new Set<string>(this.buildingCollisionSet);
     if (rebuildScenery) {
       for (const p of pois) {
         poiOccupiedCoords.add(this.coordKey(p.col, p.row));
@@ -1647,6 +1904,7 @@ export class OverworldRenderer {
       }
     }
 
+    const sceneryCandidates: OverworldTileMeta[] = [];
     const dummy = new THREE.Object3D();
     const borderDummy = new THREE.Object3D();
     const debugDummy = new THREE.Object3D();
@@ -1673,13 +1931,13 @@ export class OverworldRenderer {
         dummy.updateMatrix();
         this.tileInstancedMesh.setMatrixAt(instanceId, dummy.matrix);
 
-        borderDummy.position.set(world.x, 0.012, world.z);
+        borderDummy.position.set(world.x, 0.014, world.z);
         borderDummy.rotation.set(0, 0, 0);
         borderDummy.scale.set(1, 1, 1);
         borderDummy.updateMatrix();
         this.gridBorderInstancedMesh.setMatrixAt(instanceId, borderDummy.matrix);
 
-        debugDummy.position.set(world.x, 0.024, world.z);
+        debugDummy.position.set(world.x, 0.022, world.z);
         debugDummy.rotation.set(0, 0, 0);
         debugDummy.scale.set(1, 1, 1);
         debugDummy.updateMatrix();
@@ -1705,14 +1963,19 @@ export class OverworldRenderer {
         // only spawn scenery billboards on non-static maps OR tiles newly painted by the user in Map Editor!
         if (
           rebuildScenery &&
+          (terrain === 'forest' || terrain === 'mountain') &&
           !poiOccupiedCoords.has(key) &&
           (!hasStaticMap || this.editedStaticTileKeys.has(key))
         ) {
-          this.buildHoMM2TerrainScenery(meta);
+          sceneryCandidates.push(meta);
         }
 
         instanceId++;
       }
+    }
+
+    if (rebuildScenery) {
+      this.rebuildSceneryInstancedMeshes(sceneryCandidates, tileLookup);
     }
 
     this.tileInstancedMesh.instanceMatrix.needsUpdate = true;
@@ -1724,20 +1987,47 @@ export class OverworldRenderer {
     }
   }
 
+  private getSharedBillboardGeo(
+    width: number,
+    height: number,
+    shiftXRatio = 0,
+    bottomTrimRatio = 0
+  ): THREE.PlaneGeometry {
+    const key = `${width.toFixed(4)}x${height.toFixed(4)}_${shiftXRatio.toFixed(4)}_${bottomTrimRatio.toFixed(4)}`;
+    let geo = this.billboardGeoCache.get(key);
+    if (geo) return geo;
+
+    geo = new THREE.PlaneGeometry(width, height);
+    geo.translate(
+      shiftXRatio * width,
+      (0.5 - bottomTrimRatio) * height,
+      0
+    );
+    this.billboardGeoCache.set(key, geo);
+    return geo;
+  }
+
   private createBillboardSpriteMesh(
     textureUrl: string,
     width: number,
     height: number,
-    renderOrder: number
+    renderOrder: number,
+    shiftXRatio = 0,
+    bottomTrimRatio = 0,
+    measureOpaqueBounds = false
   ): THREE.Mesh {
-    const tex = this.getPixelTexture(textureUrl);
-    const geo = new THREE.PlaneGeometry(width, height);
-    geo.translate(0, height * 0.5, 0);
+    const tex = this.getPixelTexture(textureUrl, 1, 1, measureOpaqueBounds);
+    const geo = this.getSharedBillboardGeo(
+      width,
+      height,
+      shiftXRatio,
+      bottomTrimRatio
+    );
 
     const mat = new THREE.MeshBasicMaterial({
       map: tex,
       transparent: true,
-      alphaTest: 0.12,
+      alphaTest: 0.45,
       side: THREE.DoubleSide,
       toneMapped: false,
     });
@@ -1749,51 +2039,186 @@ export class OverworldRenderer {
     return mesh;
   }
 
-  private buildHoMM2TerrainScenery(meta: OverworldTileMeta): void {
-    const baseOrder = 50 + meta.row * 20 + meta.col;
+  /**
+   * Batches all forest & mountain scenery sprites into shared GPU InstancedMeshes (<= 14 draw calls total)
+   * with tightened clutter scales, dense-interior thinning, staggered deterministic Z micro-offsets,
+   * and zero shadow-depth-hole flickering when panning!
+   */
+  private rebuildSceneryInstancedMeshes(
+    candidates: OverworldTileMeta[],
+    tileLookup: Map<string, OverworldTileConfig>
+  ): void {
+    for (const im of this.sceneryInstancedMeshes) {
+      this.terrainDecorGroup.remove(im);
+      im.dispose();
+    }
+    this.sceneryInstancedMeshes = [];
 
-    if (meta.terrain === 'forest') {
-      const isCorruptedZone = meta.col >= this.cols - 4 && meta.row >= 4;
-      let spriteUrl = '/assets/homm2/sprites/forest_deciduous.png';
-      let w = this.tileSize * 1.48;
-      let h = this.tileSize * 1.48;
+    if (candidates.length === 0) return;
 
-      if (isCorruptedZone) {
-        spriteUrl = '/assets/homm2/sprites/forest_dead.png';
-        w = this.tileSize * 1.5;
-        h = this.tileSize * 1.5;
-      } else if ((meta.col + meta.row) % 3 === 0) {
-        spriteUrl = '/assets/homm2/sprites/forest_pine.png';
-        w = this.tileSize * 1.45;
-        h = this.tileSize * 1.45;
-      } else if ((meta.col + meta.row) % 2 === 1) {
-        spriteUrl = '/assets/homm2/sprites/tree_deciduous.png';
-        w = this.tileSize * 1.15;
-        h = this.tileSize * 1.45;
+    interface SceneryBatchBucket {
+      spriteUrl: string;
+      width: number;
+      height: number;
+      matrices: THREE.Matrix4[];
+    }
+
+    const buckets = new Map<string, SceneryBatchBucket>();
+    const dummy = new THREE.Object3D();
+
+    const hasNearbyTerrain = (
+      col: number,
+      row: number,
+      target: OverworldTerrainType
+    ): boolean => {
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (dc === 0 && dr === 0) continue;
+          if (tileLookup.get(this.coordKey(col + dc, row + dr))?.terrain === target) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    const countCardinalSame = (
+      col: number,
+      row: number,
+      target: OverworldTerrainType
+    ): number => {
+      let n = 0;
+      if (tileLookup.get(this.coordKey(col, row - 1))?.terrain === target) n++;
+      if (tileLookup.get(this.coordKey(col + 1, row))?.terrain === target) n++;
+      if (tileLookup.get(this.coordKey(col, row + 1))?.terrain === target) n++;
+      if (tileLookup.get(this.coordKey(col - 1, row))?.terrain === target) n++;
+      return n;
+    };
+
+    for (const meta of candidates) {
+      const cardinalSame = countCardinalSame(meta.col, meta.row, meta.terrain);
+      // Skip redundant overlapping sub-clutter deep inside dense 4-connected clusters when covered by neighbors
+      if (
+        cardinalSame === 4 &&
+        tileLookup.get(this.coordKey(meta.col - 1, meta.row + 1))?.terrain === meta.terrain &&
+        tileLookup.get(this.coordKey(meta.col + 1, meta.row + 1))?.terrain === meta.terrain &&
+        (meta.col * 3 + meta.row * 5) % 5 === 2
+      ) {
+        continue;
       }
 
-      const treeMesh = this.createBillboardSpriteMesh(spriteUrl, w, h, baseOrder);
-      treeMesh.position.set(meta.worldX, 0.02, meta.worldZ + 0.12);
-      this.terrainDecorGroup.add(treeMesh);
-    } else if (meta.terrain === 'mountain') {
-      const isVolcanic = meta.col >= this.cols - 3 && meta.row >= 4;
-      let spriteUrl = '/assets/homm2/sprites/mountain_grass_large.png';
-      let w = this.tileSize * 1.85;
-      let h = this.tileSize * 1.42;
+      const nearCorrupted = hasNearbyTerrain(meta.col, meta.row, 'corrupted');
+      const microZ =
+        ((meta.col * 7 + meta.row * 13) % 11) * 0.0008 +
+        (meta.col % 5) * 0.00015;
 
-      if (isVolcanic) {
-        spriteUrl = '/assets/homm2/sprites/mountain_lava_large.png';
-        w = this.tileSize * 1.9;
-        h = this.tileSize * 1.45;
-      } else if ((meta.col + meta.row) % 2 === 1) {
-        spriteUrl = '/assets/homm2/sprites/mountain_grass_small.png';
-        w = this.tileSize * 1.55;
-        h = this.tileSize * 1.35;
+      let spriteUrl = '';
+      let w = this.tileSize * 1.35;
+      let h = this.tileSize * 1.08;
+      let offsetX = 0;
+      let offsetZ = 0.08;
+
+      if (meta.terrain === 'forest') {
+        if (nearCorrupted) {
+          spriteUrl = '/assets/homm2/sprites/forest_dead.png';
+          w = this.tileSize * 1.34;
+          h = this.tileSize * 1.06;
+        } else if (cardinalSame >= 3 && (meta.col + meta.row) % 2 === 1) {
+          spriteUrl = '/assets/homm2/sprites/tree_deciduous.png';
+          w = this.tileSize * 1.12;
+          h = this.tileSize * 1.12;
+          offsetX = -0.18 * this.tileSize;
+        } else if ((meta.col + meta.row) % 3 === 0) {
+          spriteUrl = '/assets/homm2/sprites/forest_pine.png';
+          w = this.tileSize * 1.32;
+          h = this.tileSize * 1.08;
+        } else {
+          spriteUrl = '/assets/homm2/sprites/forest_deciduous.png';
+          w = this.tileSize * 1.35;
+          h = this.tileSize * 1.06;
+        }
+        offsetZ = 0.08 + microZ;
+      } else {
+        if (nearCorrupted) {
+          spriteUrl = '/assets/homm2/sprites/mountain_lava_large.png';
+          w = this.tileSize * 1.38;
+          h = this.tileSize * 1.02;
+        } else if (cardinalSame >= 3 || (meta.col + meta.row) % 2 === 1) {
+          spriteUrl = '/assets/homm2/sprites/mountain_grass_small.png';
+          w = this.tileSize * 1.28;
+          h = this.tileSize * 0.94;
+        } else {
+          spriteUrl = '/assets/homm2/sprites/mountain_grass_large.png';
+          w = this.tileSize * 1.38;
+          h = this.tileSize * 1.02;
+        }
+        offsetZ = 0.1 + microZ;
       }
 
-      const mtnMesh = this.createBillboardSpriteMesh(spriteUrl, w, h, baseOrder);
-      mtnMesh.position.set(meta.worldX, 0.02, meta.worldZ + 0.18);
-      this.terrainDecorGroup.add(mtnMesh);
+      const bucketKey = `${spriteUrl}_${w.toFixed(3)}x${h.toFixed(3)}`;
+      let bucket = buckets.get(bucketKey);
+      if (!bucket) {
+        bucket = { spriteUrl, width: w, height: h, matrices: [] };
+        buckets.set(bucketKey, bucket);
+      }
+
+      dummy.position.set(meta.worldX + offsetX, 0.02, meta.worldZ + offsetZ);
+      dummy.rotation.set(this.spriteTiltX, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      bucket.matrices.push(dummy.matrix.clone());
+    }
+
+    for (const bucket of buckets.values()) {
+      const count = bucket.matrices.length;
+      if (count === 0) continue;
+
+      const geo = this.getSharedBillboardGeo(bucket.width, bucket.height, 0, 0);
+      const tex = this.getPixelTexture(bucket.spriteUrl);
+
+      // Pass A: Crisp Opaque Hardware Cutout (alpha >= 0.65, zero transparent sorting, zero shadow holes)
+      let opaqueMat = this.sceneryOpaqueMatCache.get(bucket.spriteUrl);
+      if (!opaqueMat) {
+        opaqueMat = new THREE.MeshBasicMaterial({
+          map: tex,
+          transparent: false,
+          alphaTest: 0.65,
+          side: THREE.DoubleSide,
+          toneMapped: false,
+        });
+        this.sceneryOpaqueMatCache.set(bucket.spriteUrl, opaqueMat);
+      }
+
+      const opaqueMesh = new THREE.InstancedMesh(geo, opaqueMat, count);
+      opaqueMesh.raycast = NOOP_RAYCAST;
+      for (let i = 0; i < count; i++) {
+        opaqueMesh.setMatrixAt(i, bucket.matrices[i]);
+      }
+      opaqueMesh.instanceMatrix.needsUpdate = true;
+      this.terrainDecorGroup.add(opaqueMesh);
+      this.sceneryInstancedMeshes.push(opaqueMesh);
+
+      // Pass B: Soft Ground Shadow (0.35 <= alpha < 0.65, depthWrite: false, LessDepth rejects already-written opaque pixels)
+      let shadowMat = this.sceneryShadowMatCache.get(bucket.spriteUrl);
+      if (!shadowMat) {
+        shadowMat = new THREE.MeshBasicMaterial({
+          map: tex,
+          transparent: true,
+          alphaTest: 0.35,
+          depthWrite: false,
+          depthFunc: THREE.LessDepth,
+          side: THREE.DoubleSide,
+          toneMapped: false,
+        });
+        this.sceneryShadowMatCache.set(bucket.spriteUrl, shadowMat);
+      }
+
+      const shadowMesh = new THREE.InstancedMesh(geo, shadowMat, count);
+      shadowMesh.instanceMatrix = opaqueMesh.instanceMatrix;
+      shadowMesh.renderOrder = 500;
+      shadowMesh.raycast = NOOP_RAYCAST;
+      this.terrainDecorGroup.add(shadowMesh);
+      this.sceneryInstancedMeshes.push(shadowMesh);
     }
   }
 
@@ -1919,11 +2344,14 @@ export class OverworldRenderer {
           side: THREE.DoubleSide,
           toneMapped: false,
           depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
         });
         const quad = new THREE.Mesh(this.sharedQuadGeo, mat);
         const w = this.squareToWorld(zt.col, zt.row);
-        quad.position.set(w.x, 0.028, w.z);
-        quad.renderOrder = 260;
+        quad.position.set(w.x, 0.018, w.z);
+        quad.renderOrder = 15;
         quad.raycast = NOOP_RAYCAST;
         this.zocOverlayGroup.add(quad);
       }
@@ -1934,77 +2362,29 @@ export class OverworldRenderer {
   // HoMM2 Adventure Map Points of Interest (Multi-Tile Hitboxes & 180ms Anim)
   // ============================================================================
 
+  /**
+   * Returns ONLY relative (dCol, dRow) offsets from getPOIFootprintOffsets that are
+   * actually blocked in `this.buildingCollisionSet` (`snapshot.blockedFootprintTiles`).
+   * Never includes open passable road or grass tiles beside/in front of buildings!
+   */
   private getPOIInteractiveHitboxOffsets(
     poi: OverworldPOISnapshot
   ): Array<{ dCol: number; dRow: number }> {
     const isSiegeCastle = poi.id.startsWith('siege_castle_');
-    if (poi.type === 'town' || isSiegeCastle) {
-      // 5x4 HoMM2 Castle footprint anchored at bottom-center gate (0, 0)
-      const out: Array<{ dCol: number; dRow: number }> = [];
-      for (let dr = -3; dr <= 0; dr++) {
-        for (let dc = -2; dc <= 2; dc++) {
-          if (dc !== 0 || dr !== 0) out.push({ dCol: dc, dRow: dr });
-        }
+    const candidates = isSiegeCastle
+      ? getPOIFootprintOffsets({ ...poi, type: 'town' }, this.cols)
+      : getPOIFootprintOffsets(poi, this.cols);
+
+    const out: Array<{ dCol: number; dRow: number }> = [];
+    for (const off of candidates) {
+      const fc = poi.col + off.dCol;
+      const fr = poi.row + off.dRow;
+      if (fc < 0 || fc >= this.cols || fr < 0 || fr >= this.rows) continue;
+      if (this.buildingCollisionSet.has(this.coordKey(fc, fr))) {
+        out.push(off);
       }
-      return out;
     }
-
-    if (poi.spriteVariant === 'windmill') {
-      // 3x3 Spinning Windmill anchored at bottom-center door (0, 0)
-      const out: Array<{ dCol: number; dRow: number }> = [];
-      for (let dr = -2; dr <= 0; dr++) {
-        for (let dc = -1; dc <= 1; dc++) {
-          if (dc !== 0 || dr !== 0) out.push({ dCol: dc, dRow: dr });
-        }
-      }
-      return out;
-    }
-
-    if (poi.spriteVariant === 'observatory') {
-      // 2x3 Redwood Observation Watchtower
-      return [
-        { dCol: -1, dRow: 0 },
-        { dCol: -1, dRow: -1 },
-        { dCol: 0, dRow: -1 },
-        { dCol: -1, dRow: -2 },
-        { dCol: 0, dRow: -2 },
-      ];
-    }
-
-    if (poi.type === 'mine_gold' || poi.type === 'mine_crystal') {
-      // 3x2 HoMM2 Resource Mine anchored at bottom-center entrance (0, 0)
-      return [
-        { dCol: -1, dRow: 0 },
-        { dCol: 1, dRow: 0 },
-        { dCol: -1, dRow: -1 },
-        { dCol: 0, dRow: -1 },
-        { dCol: 1, dRow: -1 },
-      ];
-    }
-
-    if (poi.type === 'dwelling') {
-      const isSanctuary =
-        poi.id.includes('sanctuary') ||
-        poi.id.includes('cleric') ||
-        poi.dwellingUnitDefId === 'sun_cleric';
-      return isSanctuary
-        ? [
-            { dCol: 1, dRow: 0 },
-            { dCol: 0, dRow: -1 },
-            { dCol: 1, dRow: -1 },
-          ]
-        : [
-            { dCol: -1, dRow: 0 },
-            { dCol: -1, dRow: -1 },
-            { dCol: 0, dRow: -1 },
-          ];
-    }
-
-    if (poi.type === 'shrine_artifact' && !poi.spriteVariant?.startsWith('relic_')) {
-      return [{ dCol: -1, dRow: 0 }];
-    }
-
-    return getPOIFootprintOffsets(poi);
+    return out;
   }
 
   private resolveMonsterSpriteKey(poi: OverworldPOISnapshot): MonsterSpriteKey {
@@ -2081,6 +2461,11 @@ export class OverworldRenderer {
         this.poiGroup.add(entry.root);
       } else {
         entry.poi = poi;
+        // Refresh blocked footprint keys dynamically in case Map Editor modified surrounding road/terrain tiles
+        const activeOffsets = this.getPOIInteractiveHitboxOffsets(poi);
+        entry.footprintKeys = activeOffsets.map(({ dCol, dRow }) =>
+          this.coordKey(poi.col + dCol, poi.row + dRow)
+        );
       }
 
       const isConsumed =
@@ -2088,9 +2473,13 @@ export class OverworldRenderer {
         (poi.type === 'enemy_army' && poi.defeated);
 
       if (!isConsumed) {
-        // Register multi-tile building hitbox tiles without shadowing any POI's front gate
+        // ONLY register (poi.col, poi.row) PLUS tiles actually in snapshot.blockedFootprintTiles
         for (const fk of entry.footprintKeys) {
-          if (!primaryEntranceKeys.has(fk) && !this.poiByCoordKey.has(fk)) {
+          if (
+            this.buildingCollisionSet.has(fk) &&
+            !primaryEntranceKeys.has(fk) &&
+            !this.poiByCoordKey.has(fk)
+          ) {
             this.poiByCoordKey.set(fk, poi.id);
           }
         }
@@ -2118,7 +2507,7 @@ export class OverworldRenderer {
       this.initialStaticPoiIdentities.has(this.poiStaticIdentity(poi));
     const isSiegeCastle = poi.id.startsWith('siege_castle_');
 
-    // 1. Subtle HoMM2 entrance threshold ring on the interactive Action Tile (poi.col, poi.row)
+    // 1. Subtle HoMM2 entrance threshold ring on the interactive Action Tile (poi.col, poi.row) at y = 0.020
     const gateGeo = new THREE.RingGeometry(0.42, 0.56, 4);
     gateGeo.rotateZ(Math.PI / 4);
     gateGeo.rotateX(-Math.PI / 2);
@@ -2129,13 +2518,17 @@ export class OverworldRenderer {
       side: THREE.DoubleSide,
       toneMapped: false,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     const gateMesh = new THREE.Mesh(gateGeo, gateMat);
-    gateMesh.position.set(0, 0.018, 0);
+    gateMesh.position.set(0, 0.02, 0);
+    gateMesh.renderOrder = 18;
     gateMesh.raycast = NOOP_RAYCAST;
     root.add(gateMesh);
 
-    // 2. Multi-Tile Invisible Hitbox Pick Mesh covering full building footprint
+    // 2. Strict Hitbox Pick Mesh covering ONLY (0,0) + actual blocked footprint tiles
     const hitboxOffsets = this.getPOIInteractiveHitboxOffsets(poi);
     const footprintKeys: string[] = [];
     let minDCol = 0;
@@ -2157,15 +2550,19 @@ export class OverworldRenderer {
     const spanCols = maxDCol - minDCol + 1;
     const spanRows = maxDRow - minDRow + 1;
     const pickGeo = new THREE.BoxGeometry(
-      spanCols * this.tileSize * 0.96,
-      2.3,
-      spanRows * this.tileSize * 0.96
+      spanCols * this.tileSize * 0.94,
+      1.9,
+      spanRows * this.tileSize * 0.94
     );
-    const pickMat = new THREE.MeshBasicMaterial({ visible: false });
+    const pickMat = new THREE.MeshBasicMaterial({
+      colorWrite: false,
+      depthWrite: false,
+      depthTest: false,
+    });
     const pickMesh = new THREE.Mesh(pickGeo, pickMat);
     pickMesh.position.set(
       ((minDCol + maxDCol) * 0.5) * this.tileSize,
-      1.15,
+      0.95,
       ((minDRow + maxDRow) * 0.5) * this.tileSize
     );
     pickMesh.userData.poiId = poi.id;
@@ -2175,110 +2572,165 @@ export class OverworldRenderer {
     headAnchor.position.set(0, 1.85, 0);
     root.add(headAnchor);
 
-    const renderOrder = 80 + poi.row * 20 + poi.col;
+    // Collision-free row/col renderOrder (supports maps up to 240 cols without row wrap collisions!)
+    const renderOrder = 1000 + poi.row * 1000 + poi.col * 4;
+    const microZ = ((poi.col * 7 + poi.row * 13) % 11) * 0.0008;
+    const tiltAngle = -this.spriteTiltX; // +0.58 rad
+
     const flagMeshes: THREE.Mesh[] = [];
     let mainBillboard: THREE.Mesh | undefined;
     let animKind: POIAnimKind = 'none';
     let monsterKey: MonsterSpriteKey | undefined;
 
-    const addOwnershipFlag = (offsetX: number, offsetY: number, offsetZ: number) => {
+    // Places an ownership banner flush (+0.04 in front) along the tilted building face so it never Z-fights or occludes the Hero
+    const addOwnershipFlagOnPlane = (
+      offsetX: number,
+      planeHeightY: number,
+      buildingBaseZ = 0.04
+    ) => {
       const flag = this.createBillboardSpriteMesh(
         '/assets/homm2/sprites/flag_neutral.png',
         0.58,
         0.74,
-        renderOrder + 4
+        renderOrder + 2
       );
-      flag.position.set(offsetX, offsetY, offsetZ);
+      const wy = 0.02 + planeHeightY * Math.cos(tiltAngle);
+      const wz = buildingBaseZ - planeHeightY * Math.sin(tiltAngle) + 0.04 + microZ;
+      flag.position.set(offsetX, wy, wz);
       root.add(flag);
       flagMeshes.push(flag);
+    };
+
+    const resolveCenteredItemShiftX = (spriteUrl: string, planeWidth: number): number => {
+      const bounds = this.spriteOpaqueBoundsCache.get(spriteUrl);
+      if (bounds) {
+        return -bounds.normCenterX * planeWidth;
+      }
+      // 64px-wide HoMM2 item sprites place shadow in x=0..31 and item body in x=32..63 (center x=48/64 => +0.25)
+      return -0.25 * planeWidth;
     };
 
     // Handle specialized Phase 4 spriteVariant overrides first (Windmill, Campfire, Observatory, Resource Piles, Relics)
     if (poi.spriteVariant === 'windmill') {
       animKind = 'windmill';
       headAnchor.position.set(0, 2.35, -0.25);
-      const w = this.tileSize * 2.95;
+      const w = this.tileSize * 2.75;
       const h = w;
       mainBillboard = this.createBillboardSpriteMesh(
         '/assets/homm2/sprites/windmill_0.png',
         w,
         h,
-        renderOrder + 2
+        renderOrder + 1
       );
-      mainBillboard.position.set(0, 0.02, 0.35);
+      mainBillboard.position.set(0, 0.02, 0.05 + microZ);
       root.add(mainBillboard);
-      addOwnershipFlag(0.52, 0.62, 0.32);
+      addOwnershipFlagOnPlane(0.48, 0.65, 0.05);
     } else if (poi.spriteVariant === 'campfire') {
       animKind = 'campfire';
-      headAnchor.position.set(0, 1.4, 0);
-      const w = this.tileSize * 1.65;
+      headAnchor.position.set(0, 1.35, 0);
+      const url = '/assets/homm2/sprites/campfire_0.png';
+      // 64x48 (4:3 aspect ratio), fire body in right half (x=32..63)
+      const w = this.tileSize * 1.6;
       const h = w * (48 / 64);
       mainBillboard = this.createBillboardSpriteMesh(
-        '/assets/homm2/sprites/campfire_0.png',
+        url,
         w,
         h,
-        renderOrder + 2
+        renderOrder + 1,
+        0,
+        0,
+        true
       );
-      mainBillboard.position.set(-this.tileSize * 0.38, 0.02, 0.22);
+      mainBillboard.userData.autoCenterSpriteUrl = url;
+      mainBillboard.userData.planeWidth = w;
+      mainBillboard.position.set(
+        resolveCenteredItemShiftX(url, w),
+        0.02,
+        0.1 * this.tileSize + microZ
+      );
       root.add(mainBillboard);
     } else if (poi.spriteVariant === 'observatory') {
-      headAnchor.position.set(0, 2.4, -0.2);
+      headAnchor.position.set(0, 2.35, -0.2);
       if (!isBakedStatic) {
-        const w = this.tileSize * 1.95;
+        // 64x96 (2:3 aspect ratio), tower body centered at x=48/64
+        const w = this.tileSize * 1.9;
         const h = w * (96 / 64);
         mainBillboard = this.createBillboardSpriteMesh(
           '/assets/homm2/sprites/observatory.png',
           w,
           h,
-          renderOrder + 2
+          renderOrder + 1
         );
-        mainBillboard.position.set(-this.tileSize * 0.38, 0.02, 0.28);
+        mainBillboard.position.set(-0.25 * w, 0.02, 0.04 + microZ);
         root.add(mainBillboard);
       }
-      addOwnershipFlag(0.32, 1.15, 0.25);
+      addOwnershipFlagOnPlane(0.32, 0.95, 0.04);
     } else if (poi.spriteVariant && poi.spriteVariant.startsWith('pile_')) {
-      headAnchor.position.set(0, 1.2, 0);
-      const w = this.tileSize * 1.65;
-      const h = w * (32 / 64);
+      headAnchor.position.set(0, 1.15, 0);
+      const url = `/assets/homm2/sprites/${poi.spriteVariant}.png`;
+      // 64x32 (true 2:1 aspect ratio), resource pile in right 32x32 half
+      const w = this.tileSize * 1.6;
+      const h = w * 0.5;
       mainBillboard = this.createBillboardSpriteMesh(
-        `/assets/homm2/sprites/${poi.spriteVariant}.png`,
+        url,
         w,
         h,
-        renderOrder + 1
+        renderOrder + 1,
+        0,
+        0,
+        true
       );
-      mainBillboard.position.set(-this.tileSize * 0.38, 0.02, 0.22);
+      mainBillboard.userData.autoCenterSpriteUrl = url;
+      mainBillboard.userData.planeWidth = w;
+      mainBillboard.position.set(
+        resolveCenteredItemShiftX(url, w),
+        0.02,
+        0.1 * this.tileSize + microZ
+      );
       root.add(mainBillboard);
     } else if (poi.spriteVariant && poi.spriteVariant.startsWith('relic_')) {
-      headAnchor.position.set(0, 1.35, 0);
-      const w = this.tileSize * 1.65;
-      const h = w * (32 / 64);
+      headAnchor.position.set(0, 1.25, 0);
+      const url = `/assets/homm2/sprites/${poi.spriteVariant}.png`;
+      // 64x32 (true 2:1 aspect ratio), artifact relic in right 32x32 half
+      const w = this.tileSize * 1.6;
+      const h = w * 0.5;
       mainBillboard = this.createBillboardSpriteMesh(
-        `/assets/homm2/sprites/${poi.spriteVariant}.png`,
+        url,
         w,
         h,
-        renderOrder + 2
+        renderOrder + 1,
+        0,
+        0,
+        true
       );
-      mainBillboard.position.set(-this.tileSize * 0.38, 0.02, 0.22);
+      mainBillboard.userData.autoCenterSpriteUrl = url;
+      mainBillboard.userData.planeWidth = w;
+      mainBillboard.position.set(
+        resolveCenteredItemShiftX(url, w),
+        0.02,
+        0.1 * this.tileSize + microZ
+      );
       root.add(mainBillboard);
     } else {
       switch (poi.type) {
         case 'town': {
           headAnchor.position.set(0, 2.55, -0.2);
           if (!isBakedStatic) {
-            const w = this.tileSize * 2.85;
+            // 160x128 (5:4 aspect ratio), gatehouse centered at x=80/160, threshold aligned to gate row (z=0.05)
+            const w = this.tileSize * 3.0;
             const h = w * (128 / 160);
             mainBillboard = this.createBillboardSpriteMesh(
               '/assets/homm2/sprites/castle_knight.png',
               w,
               h,
-              renderOrder + 2
+              renderOrder + 1
             );
-            mainBillboard.position.set(0, 0.02, 0.42);
+            mainBillboard.position.set(0, 0.02, 0.05 + microZ);
             root.add(mainBillboard);
           }
           // Twin fluttering ownership banners flanking the Castle gatehouse
-          addOwnershipFlag(-0.62, 0.62, 0.28);
-          addOwnershipFlag(0.62, 0.62, 0.28);
+          addOwnershipFlagOnPlane(-0.58, 0.56, 0.05);
+          addOwnershipFlagOnPlane(0.58, 0.56, 0.05);
           break;
         }
 
@@ -2286,7 +2738,8 @@ export class OverworldRenderer {
         case 'mine_crystal': {
           headAnchor.position.set(0, 1.75, 0);
           if (!isBakedStatic) {
-            const w = this.tileSize * 1.95;
+            // 96x64 (3:2 aspect ratio), shaft & cart centered on middle tile, aligned to z=0.04 so Hero stands in front
+            const w = this.tileSize * 2.1;
             const h = w * (64 / 96);
             const url =
               poi.type === 'mine_gold'
@@ -2298,65 +2751,83 @@ export class OverworldRenderer {
               h,
               renderOrder + 1
             );
-            mainBillboard.position.set(-0.18, 0.02, 0.28);
+            mainBillboard.position.set(-0.03 * w, 0.02, 0.04 + microZ);
             root.add(mainBillboard);
           }
-          addOwnershipFlag(0.38, 0.48, 0.32);
+          addOwnershipFlagOnPlane(0.38, 0.52, 0.04);
           break;
         }
 
         case 'dwelling': {
           headAnchor.position.set(0, 1.85, 0);
+          const isSanctuary =
+            poi.id.includes('sanctuary') ||
+            poi.id.includes('cleric') ||
+            poi.dwellingUnitDefId === 'sun_cleric' ||
+            poi.dwellingUnitDefId === 'luminary_cleric';
           if (!isBakedStatic) {
-            const isSanctuary =
-              poi.id.includes('sanctuary') ||
-              poi.id.includes('cleric') ||
-              poi.dwellingUnitDefId === 'sun_cleric' ||
-              poi.dwellingUnitDefId === 'luminary_cleric';
             const spriteUrl = isSanctuary
               ? '/assets/homm2/sprites/dwelling_sanctuary.png'
               : '/assets/homm2/sprites/dwelling_watchtower.png';
-            const w = this.tileSize * 1.5;
+            // 64x64: watchtower cottage in right half (-0.25*w), sanctuary door in left half (+0.20*w)
+            const w = this.tileSize * 1.72;
             mainBillboard = this.createBillboardSpriteMesh(
               spriteUrl,
               w,
               w,
               renderOrder + 1
             );
-            mainBillboard.position.set(0, 0.02, 0.24);
+            mainBillboard.position.set(
+              isSanctuary ? 0.2 * w : -0.25 * w,
+              0.02,
+              0.04 + microZ
+            );
             root.add(mainBillboard);
           }
-          addOwnershipFlag(0.45, 0.42, 0.28);
+          addOwnershipFlagOnPlane(isSanctuary ? 0.38 : 0.34, 0.48, 0.04);
           break;
         }
 
         case 'shrine_artifact': {
-          headAnchor.position.set(0, 1.75, 0);
+          headAnchor.position.set(0, 1.65, 0);
           if (!isBakedStatic) {
-            const w = this.tileSize * 1.75;
-            const h = w * (64 / 96);
+            // 64x32 (true 2:1 aspect ratio!), marble shrine in right 32x32 half (center x=48/64 => -0.25*w)
+            const w = this.tileSize * 2.0;
+            const h = w * 0.5;
             mainBillboard = this.createBillboardSpriteMesh(
               '/assets/homm2/sprites/shrine_artifact.png',
               w,
               h,
               renderOrder + 1
             );
-            mainBillboard.position.set(-0.15, 0.02, 0.24);
+            mainBillboard.position.set(-0.25 * w, 0.02, 0.04 + microZ);
             root.add(mainBillboard);
           }
           break;
         }
 
         case 'treasure_chest': {
-          headAnchor.position.set(0, 1.25, 0);
-          const w = this.tileSize * 0.92;
+          headAnchor.position.set(0, 1.15, 0);
+          const url = '/assets/homm2/sprites/treasure_chest.png';
+          // 64x32 (true 2:1 aspect ratio!), chest body in right 32x32 half (x=32..63 => -0.25*w)
+          const w = this.tileSize * 1.56;
+          const h = w * 0.5;
           mainBillboard = this.createBillboardSpriteMesh(
-            '/assets/homm2/sprites/treasure_chest.png',
+            url,
             w,
-            w,
-            renderOrder + 1
+            h,
+            renderOrder + 1,
+            0,
+            0,
+            true
           );
-          mainBillboard.position.set(0, 0.02, 0.18);
+          mainBillboard.userData.autoCenterSpriteUrl = url;
+          mainBillboard.userData.planeWidth = w;
+          mainBillboard.position.set(
+            resolveCenteredItemShiftX(url, w),
+            0.02,
+            0.1 * this.tileSize + microZ
+          );
           root.add(mainBillboard);
           break;
         }
@@ -2367,39 +2838,46 @@ export class OverworldRenderer {
             // Rival castles in Broken Alliance already have their castle walls baked into broken_alliance_static.png;
             // render only their twin crimson fluttering ownership flags + multi-tile hitbox!
             headAnchor.position.set(0, 2.55, -0.2);
-            addOwnershipFlag(-0.62, 0.62, 0.28);
-            addOwnershipFlag(0.62, 0.62, 0.28);
+            addOwnershipFlagOnPlane(-0.58, 0.56, 0.05);
+            addOwnershipFlagOnPlane(0.58, 0.56, 0.05);
           } else {
             animKind = 'monster';
             const difficulty = poi.enemyDifficulty ?? 'Normal';
             const isBoss = difficulty === 'Boss';
             monsterKey = this.resolveMonsterSpriteKey(poi);
-            headAnchor.position.set(0, isBoss ? 2.25 : 1.65, 0);
+            headAnchor.position.set(0, isBoss ? 2.25 : 1.55, 0);
 
             if (isBoss && !isBakedStatic) {
-              const keepW = this.tileSize * 2.5;
+              const keepW = this.tileSize * 2.6;
               const keepH = keepW * (128 / 160);
               const keepBillboard = this.createBillboardSpriteMesh(
                 '/assets/homm2/sprites/castle_necro.png',
                 keepW,
                 keepH,
-                renderOrder
+                renderOrder + 1
               );
-              keepBillboard.position.set(0, 0.02, 0.15);
+              keepBillboard.position.set(0, 0.02, 0.03 + microZ);
               root.add(keepBillboard);
-              addOwnershipFlag(-0.55, 0.58, 0.22);
-              addOwnershipFlag(0.55, 0.58, 0.22);
+              addOwnershipFlagOnPlane(-0.52, 0.52, 0.03);
+              addOwnershipFlagOnPlane(0.52, 0.52, 0.03);
             }
 
+            // MINIMON.ICN monsters are blitted at (32+offsetX, 46+offsetY) in 64x64 (16px bottom gap, body at x≈29, y≈47)
             const monsterUrl = `/assets/homm2/sprites/monster_${monsterKey}_0.png`;
             const monSize = isBoss ? this.tileSize * 1.42 : this.tileSize * 1.28;
             mainBillboard = this.createBillboardSpriteMesh(
               monsterUrl,
               monSize,
               monSize,
-              renderOrder + 2
+              renderOrder + 3,
+              (32 - 28.5) / 64,
+              16 / 64
             );
-            mainBillboard.position.set(0, 0.03, isBoss ? 0.45 : 0.24);
+            mainBillboard.position.set(
+              0,
+              0.03,
+              (isBoss ? 0.18 : 0.1) * this.tileSize + microZ
+            );
             root.add(mainBillboard);
           }
           break;
@@ -2523,7 +3001,7 @@ export class OverworldRenderer {
 
     if (this.heroWaypoints.length === 0 && this.heroRoot) {
       const world = this.squareToWorld(hero.col, hero.row);
-      this.heroRoot.position.set(world.x, 0.03, world.z);
+      this.heroRoot.position.set(world.x, 0.0, world.z);
       this.updateHeroSpriteFrame(this.heroDirection, 0, hero.row, hero.col);
     }
   }
@@ -2542,33 +3020,40 @@ export class OverworldRenderer {
       opacity: 0.75,
       side: THREE.DoubleSide,
       toneMapped: false,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     this.heroSelectionRing = new THREE.Mesh(ringGeo, ringMat);
-    this.heroSelectionRing.position.set(0, 0.015, 0);
+    this.heroSelectionRing.position.set(0, 0.024, 0);
+    this.heroSelectionRing.renderOrder = 22;
     this.heroSelectionRing.raycast = NOOP_RAYCAST;
     this.heroRoot.add(this.heroSelectionRing);
 
-    const size = this.tileSize * 1.55;
-    const geo = new THREE.PlaneGeometry(size, size);
-    geo.translate(0, size * 0.5, 0);
+    // In knight_*_*.png (64x64), horse hooves touch at (x=32, y=55) (9px above bottom).
+    // Trimming 6/64 bottom margin and anchoring at z = 0.22 * tileSize seats hooves dead-center in the golden ring
+    // while keeping Z_plane(hero) strictly in front of ALL same-row Mines, Castles, Dwellings, Shrines & Flags!
+    const size = this.tileSize * 1.48;
+    const geo = this.getSharedBillboardGeo(size, size, 0, 6 / 64);
 
     this.heroSpriteMat = new THREE.MeshBasicMaterial({
       map: this.getPixelTexture('/assets/homm2/hero/knight_E_0.png'),
       transparent: true,
-      alphaTest: 0.12,
+      alphaTest: 0.45,
       side: THREE.DoubleSide,
       toneMapped: false,
     });
 
     this.heroSpriteMesh = new THREE.Mesh(geo, this.heroSpriteMat);
     this.heroSpriteMesh.rotation.x = this.spriteTiltX;
-    this.heroSpriteMesh.position.set(0, 0, 0.24);
-    this.heroSpriteMesh.renderOrder = 350;
+    this.heroSpriteMesh.position.set(0, 0.04, 0.22 * this.tileSize);
+    this.heroSpriteMesh.renderOrder = 1850;
     this.heroSpriteMesh.raycast = NOOP_RAYCAST;
     this.heroRoot.add(this.heroSpriteMesh);
 
     this.heroHeadAnchor = new THREE.Object3D();
-    this.heroHeadAnchor.position.set(0, 1.95, 0);
+    this.heroHeadAnchor.position.set(0, 1.9, 0);
     this.heroRoot.add(this.heroHeadAnchor);
 
     this.heroGroup.add(this.heroRoot);
@@ -2578,7 +3063,7 @@ export class OverworldRenderer {
     dir: CompassDir,
     frame: number,
     row = 2,
-    col = 2
+    _col = 2
   ): void {
     this.heroDirection = dir;
     this.heroAnimFrame = Math.max(0, Math.min(8, frame));
@@ -2592,7 +3077,8 @@ export class OverworldRenderer {
       }
     }
     if (this.heroSpriteMesh) {
-      this.heroSpriteMesh.renderOrder = 120 + Math.round(row) * 20 + Math.round(col);
+      // Always render after all buildings, flags & monsters on the same row, and before (row + 1)
+      this.heroSpriteMesh.renderOrder = 1000 + Math.round(row) * 1000 + 850;
     }
   }
 
@@ -2609,7 +3095,7 @@ export class OverworldRenderer {
     for (const stepHex of path) {
       const { col, row } = axialToOffsetRender(stepHex);
       const w = this.squareToWorld(col, row);
-      waypoints.push({ x: w.x, y: 0.03, z: w.z });
+      waypoints.push({ x: w.x, y: 0.0, z: w.z });
     }
 
     if (waypoints.length === 0) return;
@@ -2715,22 +3201,39 @@ export class OverworldRenderer {
         spriteUrl = `/assets/homm2/route/route_${routeIdx}.png`;
       }
 
-      const tex = this.getPixelTexture(spriteUrl);
+      const tex = this.getPixelTexture(spriteUrl, 1, 1, true);
       const mat = new THREE.MeshBasicMaterial({
         map: tex,
         color: isReachableThisTurn ? 0xffffff : 0xff6b6b,
         transparent: true,
-        alphaTest: 0.08,
+        alphaTest: 0.25,
         side: THREE.DoubleSide,
         toneMapped: false,
         depthWrite: false,
         depthTest: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       });
+
+      // Exact opaque-pixel centroid offset (compensates ROUTE.ICN blit at (8+offsetX, 8+offsetY) inside 48x48 PNG)
+      const bounds = this.spriteOpaqueBoundsCache.get(spriteUrl);
+      const offX = bounds
+        ? bounds.normCenterX * this.sharedArrowSize
+        : 0.14 * this.tileSize;
+      const offZ = bounds
+        ? bounds.normCenterY * this.sharedArrowSize
+        : 0.1 * this.tileSize;
 
       const world = this.squareToWorld(curr.col, curr.row);
       const arrowMesh = new THREE.Mesh(this.sharedArrowGeo, mat);
-      arrowMesh.position.set(world.x, 0.045, world.z);
-      arrowMesh.renderOrder = 2600 + i;
+      arrowMesh.userData.spriteUrl = spriteUrl;
+      arrowMesh.userData.worldX = world.x;
+      arrowMesh.userData.worldZ = world.z;
+      arrowMesh.userData.baseOffsetX = offX;
+      arrowMesh.userData.baseOffsetZ = offZ;
+      arrowMesh.position.set(world.x - offX, 0.03, world.z - offZ);
+      arrowMesh.renderOrder = 190000 + i;
       arrowMesh.raycast = NOOP_RAYCAST;
       this.pathPreviewGroup.add(arrowMesh);
       this.previewArrowMeshes.push(arrowMesh);
@@ -2898,7 +3401,7 @@ export class OverworldRenderer {
 
         const stepDist = this.heroMoveSpeed * dtSec;
         if (dist <= stepDist) {
-          pos.set(targetWp.x, 0.03, targetWp.z);
+          pos.set(targetWp.x, 0.0, targetWp.z);
           this.heroWaypointIndex++;
           if (this.heroWaypointIndex >= this.heroWaypoints.length) {
             this.heroWaypoints = [];
@@ -2910,7 +3413,7 @@ export class OverworldRenderer {
         } else {
           pos.x += (dx / dist) * stepDist;
           pos.z += (dz / dist) * stepDist;
-          pos.y = 0.03;
+          pos.y = 0.0;
         }
 
         // Gently pan/follow camera if Hero rides near the edge of the viewport on large maps
@@ -2932,7 +3435,7 @@ export class OverworldRenderer {
 
       if (this.heroSelectionRing) {
         const pulse = 1 + Math.sin(nowSec * 4.0) * 0.06;
-        this.heroSelectionRing.scale.set(pulse, pulse, 1);
+        this.heroSelectionRing.scale.set(pulse, 1, pulse);
       }
     }
 
@@ -3002,11 +3505,18 @@ export class OverworldRenderer {
       }
     }
 
-    // 5. Subtle pulse on Destination 'X' marker
+    // 5. Subtle symmetric pulse on Destination 'X' marker around exact tile center
     if (this.previewArrowMeshes.length > 0) {
       const destMesh = this.previewArrowMeshes[this.previewArrowMeshes.length - 1];
       const s = 1 + Math.sin(nowSec * 5.2) * 0.07;
-      destMesh.scale.set(s, s, 1);
+      destMesh.scale.set(s, 1, s);
+      const wx = destMesh.userData.worldX as number | undefined;
+      const wz = destMesh.userData.worldZ as number | undefined;
+      const offX = (destMesh.userData.baseOffsetX as number | undefined) ?? 0;
+      const offZ = (destMesh.userData.baseOffsetZ as number | undefined) ?? 0;
+      if (wx !== undefined && wz !== undefined) {
+        destMesh.position.set(wx - offX * s, 0.03, wz - offZ * s);
+      }
     }
   }
 
@@ -3037,6 +3547,22 @@ export class OverworldRenderer {
     this.unsubscribers.length = 0;
     this.poiEntries.clear();
     this.animatedPoiEntries.length = 0;
+    for (const im of this.sceneryInstancedMeshes) {
+      im.dispose();
+    }
+    this.sceneryInstancedMeshes = [];
+    for (const geo of this.billboardGeoCache.values()) {
+      geo.dispose();
+    }
+    this.billboardGeoCache.clear();
+    for (const mat of this.sceneryOpaqueMatCache.values()) {
+      mat.dispose();
+    }
+    this.sceneryOpaqueMatCache.clear();
+    for (const mat of this.sceneryShadowMatCache.values()) {
+      mat.dispose();
+    }
+    this.sceneryShadowMatCache.clear();
     if (this.dynamicGroundTexture) {
       this.dynamicGroundTexture.dispose();
     }
